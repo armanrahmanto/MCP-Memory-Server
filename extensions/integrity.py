@@ -20,7 +20,22 @@ def audit(path):
         invalid=db.execute("""SELECT COUNT(*) FROM fold_claim f LEFT JOIN evidence e ON e.seq=f.last_seq
             WHERE e.seq IS NULL OR e.project!=f.project OR e.claim_key!=f.claim_key OR f.last_seq>?""",
             (cursor[0] if cursor else -1,)).fetchone()[0]
-        return {"integrity":integrity,"quota_consistent":actual==expected,
+        # Independently derive the expected projection from the evidence prefix.
+        mismatch=db.execute("""WITH expected AS (
+            SELECT project,claim_key,
+                CASE COUNT(DISTINCT CASE WHEN verified=1 THEN value END)
+                    WHEN 0 THEN 'unverified' WHEN 1 THEN 'verified' ELSE 'conflict' END AS status,
+                CASE WHEN COUNT(DISTINCT CASE WHEN verified=1 THEN value END)=1
+                    THEN MAX(CASE WHEN verified=1 THEN value END) END AS value,
+                COALESCE(MAX(CASE WHEN verified=1 THEN seq END),MAX(seq)) AS last_seq
+            FROM evidence WHERE seq<=? GROUP BY project,claim_key
+        ), missing AS (
+            SELECT * FROM expected EXCEPT SELECT project,claim_key,status,value,last_seq FROM fold_claim
+        ), extra AS (
+            SELECT project,claim_key,status,value,last_seq FROM fold_claim EXCEPT SELECT * FROM expected
+        ) SELECT (SELECT COUNT(*) FROM missing)+(SELECT COUNT(*) FROM extra)""",
+            (cursor[0] if cursor else -1,)).fetchone()[0]
+        return {"projection_mismatch":mismatch,"integrity":integrity,"quota_consistent":actual==expected,
                 "fold_cursor_valid":valid_cursor,"invalid_projection_refs":invalid,
                 "pending_fold":latest-cursor[0] if valid_cursor else None,
-                "ok":integrity and actual==expected and valid_cursor and invalid==0}
+                "ok":integrity and actual==expected and valid_cursor and invalid==0 and mismatch==0}
