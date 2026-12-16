@@ -3,6 +3,9 @@ import sqlite3
 from pathlib import Path
 
 class EvidenceLedger:
+    AGENT_LIMIT=10000
+    PROJECT_LIMIT=50000
+    GLOBAL_LIMIT=250000
     def __init__(self, path):
         self.path = str(Path(path))
         from contextlib import closing
@@ -15,6 +18,8 @@ class EvidenceLedger:
                 verified INTEGER NOT NULL CHECK(verified IN (0,1)),
                 UNIQUE(project,event_id))""")
             db.execute("CREATE INDEX IF NOT EXISTS evidence_claim ON evidence(project,claim_key,seq)")
+
+            db.execute("CREATE INDEX IF NOT EXISTS evidence_observation ON evidence(project,source) WHERE verified=0 AND source LIKE 'agent:%'")
 
     def _connect(self):
         return sqlite3.connect(self.path, timeout=10)
@@ -34,6 +39,15 @@ class EvidenceLedger:
                 if old != payload:
                     raise ValueError("Event identity collision")
                 return False
+            if not verified and source.startswith("agent:"):
+                if any(len(x.encode("utf-8"))>4096 for x in fields):
+                    raise ValueError("Observation field exceeds byte limit")
+                for condition, args, limit in (("project=? AND source=?", (project,source), self.AGENT_LIMIT),
+                                               ("project=?", (project,), self.PROJECT_LIMIT),
+                                               ("1=1", (), self.GLOBAL_LIMIT)):
+                    count=db.execute("SELECT COUNT(*) FROM (SELECT 1 FROM evidence WHERE verified=0 AND source LIKE 'agent:%' AND "+condition+" LIMIT ?)",(*args,limit)).fetchone()[0]
+                    if count>=limit:
+                        raise ValueError("Observation quota exhausted")
             db.execute("INSERT INTO evidence(project,event_id,claim_key,value,source,verified) VALUES(?,?,?,?,?,?)", (*fields,int(verified)))
             return True
 
