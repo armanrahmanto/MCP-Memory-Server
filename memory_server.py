@@ -18,6 +18,12 @@ def build_server(gateway: Gateway):
         return gateway.observe(event_id,claim_key,value)
 
     @mcp.tool()
+    def knowledge_recall(query: str, max_bytes: int = 6000, limit: int = 12,
+                         language: str | None = None, domain: str | None = None) -> str:
+        """Retrieve relevant reviewed coding knowledge within authorized project scopes."""
+        return gateway.recall_knowledge(query,max_bytes,limit,language,domain)
+
+    @mcp.tool()
     def task_claim(seconds: int = 300) -> dict | None:
         """Claim the next task and receive its lease and fencing token."""
         return gateway.claim(seconds)
