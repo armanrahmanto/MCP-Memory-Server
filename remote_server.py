@@ -79,9 +79,13 @@ class AuthMiddleware:
             return await JSONResponse({"error":"Rate limit"},status_code=429,headers={"Retry-After":"1"})(scope,receive,send)
         chunks=[]
         size=0
+        deadline=asyncio.get_running_loop().time()+10
         while True:
             try:
-                event=await asyncio.wait_for(receive(),timeout=5)
+                remaining=deadline-asyncio.get_running_loop().time()
+                if remaining<=0:
+                    return await reject(408)
+                event=await asyncio.wait_for(receive(),timeout=min(5,remaining))
             except TimeoutError:
                 return await reject(408)
             if event["type"]!="http.request":
