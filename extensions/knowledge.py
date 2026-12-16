@@ -19,6 +19,10 @@ class CodingKnowledge:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""CREATE TABLE IF NOT EXISTS coding_profile(
                 project TEXT PRIMARY KEY, language TEXT NOT NULL, domain TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS coding_profile_pair(
+                project TEXT NOT NULL, language TEXT NOT NULL, domain TEXT NOT NULL,
+                PRIMARY KEY(project,language,domain))""")
+            db.execute("INSERT OR IGNORE INTO coding_profile_pair SELECT project,language,domain FROM coding_profile")
             db.execute("""CREATE TABLE IF NOT EXISTS coding_knowledge(
                 id INTEGER PRIMARY KEY, scope TEXT NOT NULL, claim TEXT NOT NULL,
                 category TEXT NOT NULL, summary TEXT NOT NULL, reference TEXT NOT NULL,
@@ -32,9 +36,19 @@ class CodingKnowledge:
         return sqlite3.connect(self.path,timeout=10)
 
     def configure(self,project,language,domain):
-        project,language,domain=map(identifier,(project,language,domain))
+        self.configure_pairs(project,[(language,domain)])
+
+    def configure_pairs(self,project,pairs):
+        """Trusted configuration; explicit pairs prevent unintended scope combinations."""
+        identifier(project)
+        if not isinstance(pairs,(list,tuple)) or not 1<=len(pairs)<=16:
+            raise ValueError("Invalid profile pairs")
+        pairs=sorted(set((identifier(l),identifier(d)) for l,d in pairs))
         with closing(self.connect()) as db, db:
-            db.execute("INSERT INTO coding_profile VALUES(?,?,?) ON CONFLICT(project) DO UPDATE SET language=excluded.language,domain=excluded.domain",(project,language,domain))
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM coding_profile_pair WHERE project=?",(project,))
+            db.execute("DELETE FROM coding_profile WHERE project=?",(project,))
+            db.executemany("INSERT INTO coding_profile_pair VALUES(?,?,?)",[(project,l,d) for l,d in pairs])
 
     @staticmethod
     def scope(kind,language=None,domain=None,project=None):
@@ -67,7 +81,7 @@ class CodingKnowledge:
         with closing(self.connect()) as db, db:
             return bool(db.execute("UPDATE coding_knowledge SET active=0 WHERE scope=? AND claim=? AND active=1",(scope,claim)).rowcount)
 
-    def recall(self,project,query,*,max_bytes=6000,limit=12):
+    def recall(self,project,query,*,max_bytes=6000,limit=12,language=None,domain=None):
         identifier(project)
         if type(limit) is not int or not 1<=limit<=64 or type(max_bytes) is not int or not 512<=max_bytes<=16000:
             raise ValueError("Invalid retrieval budget")
@@ -77,15 +91,22 @@ class CodingKnowledge:
         encode=lambda:json.dumps(result,ensure_ascii=True,separators=(",",":"))
         with closing(self.connect()) as db:
             db.execute("BEGIN")
-            profile=db.execute("SELECT language,domain FROM coding_profile WHERE project=?",(project,)).fetchone()
-            if not profile: raise PermissionError("Unconfigured project")
+            pairs=db.execute("SELECT language,domain FROM coding_profile_pair WHERE project=?",(project,)).fetchall()
+            if not pairs: raise PermissionError("Unconfigured project")
+            if language is not None: identifier(language)
+            if domain is not None: identifier(domain)
+            pairs=[(l,d) for l,d in pairs if (language is None or language==l) and (domain is None or domain==d)]
+            if not pairs: raise PermissionError("Scope not authorized")
             if not terms: return encode()
-            language,domain=profile
-            scopes=("global",self.scope("language",language=language),self.scope("domain",domain=domain),self.scope("combined",language=language,domain=domain),self.scope("project",project=project))
+            scopes={"global",self.scope("project",project=project)}
+            for l,d in pairs:
+                scopes.update((self.scope("language",language=l),self.scope("domain",domain=d),self.scope("combined",language=l,domain=d)))
+            scopes=sorted(scopes)
+            placeholders=",".join("?" for _ in scopes)
             match=" OR ".join('"'+t+'"' for t in terms)
-            rows=db.execute("""SELECT k.scope,k.claim,k.category,k.summary,k.reference
+            rows=db.execute(f"""SELECT k.scope,k.claim,k.category,k.summary,k.reference
                 FROM coding_fts JOIN coding_knowledge k ON k.id=coding_fts.rowid
-                WHERE coding_fts MATCH ? AND k.active=1 AND k.scope IN (?,?,?,?,?)
+                WHERE coding_fts MATCH ? AND k.active=1 AND k.scope IN ({placeholders})
                 ORDER BY bm25(coding_fts),k.id LIMIT ?""",(match,*scopes,limit*8+1))
             seen=set()
             for row in rows:
