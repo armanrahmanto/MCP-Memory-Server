@@ -16,7 +16,8 @@ fi
 if getent passwd mcpmemory >/dev/null || getent group mcpmemory >/dev/null; then
     echo "Existing service identity; manual review required"; exit 1
 fi
-if ss -H -ltn 'sport = :8769' | grep -q .; then
+listeners=$(ss -H -ltn 'sport = :8769')
+if [[ -n "$listeners" ]]; then
     echo "Port 8769 occupied"; exit 1
 fi
 stage=$(mktemp -d /opt/.mcp-memory-install.XXXXXXXX)
@@ -35,7 +36,8 @@ git clone --no-checkout https://github.com/armanrahmanto/MCP-Memory-Server.git "
 git -C "$stage" checkout --detach "$rev"
 [[ $(git -C "$stage" rev-parse HEAD) == "$rev" ]]
 # Build the venv at its final location to avoid non-portable interpreter paths.
-mv -T -- "$stage" "$app"
+mv -T --no-clobber -- "$stage" "$app"
+[[ ! -d "$stage" ]] || { echo "Installation path appeared concurrently"; exit 1; }
 published=1
 python3 -m venv "$app/.venv"
 "$app/.venv/bin/python" -m pip install --disable-pip-version-check -r "$app/requirements-mcp.txt"
@@ -44,7 +46,8 @@ python3 -m venv "$app/.venv"
 useradd --system --user-group --home-dir "$state" --no-create-home --shell /usr/sbin/nologin mcpmemory
 chown -R root:root "$app"
 chmod 0755 "$app"
-chmod -R go-w "$app"
+chmod -R a+rX,go-w "$app"
+chmod 0700 "$app/.git"
 install -m 0644 "$app/deploy/mcp-memory.service" "$unit"
 systemd-analyze verify "$unit"
 systemctl daemon-reload
