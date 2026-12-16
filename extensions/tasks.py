@@ -5,6 +5,8 @@ from contextlib import closing
 from pathlib import Path
 
 class TaskQueue:
+    MAX_ATTEMPTS = 5
+
     def __init__(self,path):
         self.path=str(Path(path))
         with closing(self._connect()) as db, db:
@@ -60,6 +62,9 @@ class TaskQueue:
             if not db.execute("SELECT 1 FROM task_agent WHERE project=? AND agent=?",(project,agent)).fetchone():
                 raise PermissionError("Unregistered agent")
             db.execute("UPDATE task_agent SET heartbeat=? WHERE project=? AND agent=?",(now,project,agent))
+            db.execute("""UPDATE task_queue SET status='blocked',lease_until=NULL
+                WHERE project=? AND status='leased' AND lease_until<=? AND fence>=?""",
+                (project,now,self.MAX_ATTEMPTS))
             row=db.execute("""SELECT task,payload,fence FROM task_queue
                 WHERE project=? AND (status='queued' OR (status='leased' AND lease_until<=?))
                 ORDER BY priority DESC,task LIMIT 1""",(project,now)).fetchone()
