@@ -1,0 +1,2 @@
+# Security
+This project is experimental. Keep all runtime databases, credentials and private project data outside the public checkout. Never expose the upstream HTTP interface to the internet without independent authentication and authorization. Namespace labels are filters, not access control. Do not ingest raw secrets or untrusted instructions as verified rules. Use synthetic test data. Report vulnerabilities privately to the repository maintainer; never include live credentials in reports. Rotate exposed credentials immediately.
