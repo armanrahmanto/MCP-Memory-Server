@@ -1,0 +1,36 @@
+[Unit]
+Description=MCP Memory Server
+After=network.target
+
+[Service]
+Type=simple
+User=mcpmemory
+Group=mcpmemory
+WorkingDirectory=/opt/mcp-memory
+Environment=MEMORY_DB=/var/lib/mcp-memory/memory.sqlite3
+Environment=MEMORY_AUTH_DB=/var/lib/mcp-memory/auth.sqlite3
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/mcp-memory/.venv/bin/python /opt/mcp-memory/remote_server.py
+StateDirectory=mcp-memory
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryHigh=128M
+MemoryMax=256M
+TasksMax=64
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
