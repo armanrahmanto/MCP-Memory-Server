@@ -37,3 +37,8 @@ jobs:
 
       - name: Independent synthetic benchmark
         run: "$RUNNER_TEMP/test-venv/bin/python scripts/benchmark_upstream.py"
+
+      - name: Agentmem adapter integration
+        run: |
+          "$RUNNER_TEMP/test-venv/bin/python" -c "import sys; sys.path.insert(0,'workspace'); import agentmem.core"
+          "$RUNNER_TEMP/test-venv/bin/python" -m unittest discover -s tests -p test_agentmem_index.py -v
