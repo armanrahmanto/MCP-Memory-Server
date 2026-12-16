@@ -24,6 +24,10 @@ class MemoryFold:
             for seq, project, key, value, verified in events:
                 old = db.execute("SELECT status,value FROM fold_claim WHERE project=? AND claim_key=?", (project,key)).fetchone()
                 status, active = old or ("unverified",None)
+                # Untrusted observations cannot refresh trusted claim priority.
+                if not verified and status in ("verified","conflict"):
+                    cursor = seq
+                    continue
                 if verified and status != "conflict":
                     if status == "verified" and active != value:
                         status, active = "conflict", None
