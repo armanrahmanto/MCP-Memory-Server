@@ -1,10 +1,11 @@
 """Experimental loopback-only MCP HTTP service behind a trusted TLS proxy."""
 import os
-import json
+import asyncio
 from pathlib import Path
 from contextvars import ContextVar
 from starlette.responses import JSONResponse
 from extensions.auth import AgentAuth
+from extensions.rate_limit import Admission
 from extensions.remote_dispatch import RemoteDispatch
 from memory_server import build_server
 
@@ -47,10 +48,19 @@ class AuthMiddleware:
     def __init__(self,app,auth):
         self.app=app
         self.auth=auth
+        self.admission=Admission()
 
     async def __call__(self,scope,receive,send):
         if scope["type"]!="http":
             return await self.app(scope,receive,send)
+        if not self.admission.enter():
+            return await JSONResponse({"error":"Busy"},status_code=503)(scope,receive,send)
+        try:
+            await self.handle(scope,receive,send)
+        finally:
+            self.admission.leave()
+
+    async def handle(self,scope,receive,send):
         headers=scope.get("headers",[])
         async def reject(status):
             response=JSONResponse({"error":"Request rejected"},status_code=status)
@@ -62,13 +72,18 @@ class AuthMiddleware:
             return await reject(401)
         try:
             token=values[0][7:].decode("ascii")
-            self.auth.authenticate(token)
+            principal=self.auth.authenticate(token)
         except (PermissionError,UnicodeError):
             return await reject(401)
+        if not self.admission.allow(principal):
+            return await JSONResponse({"error":"Rate limit"},status_code=429,headers={"Retry-After":"1"})(scope,receive,send)
         chunks=[]
         size=0
         while True:
-            event=await receive()
+            try:
+                event=await asyncio.wait_for(receive(),timeout=5)
+            except TimeoutError:
+                return await reject(408)
             if event["type"]!="http.request":
                 return
             body=event.get("body",b"")
