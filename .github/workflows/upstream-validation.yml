@@ -34,3 +34,6 @@ jobs:
           cd "$RUNNER_TEMP/upstream-test"
           python -m pytest agentmem/tests --ignore=agentmem/tests/test_quality.py -q
           echo 'Upstream quality suite NOT RUN: requires unavailable author-local corpus. Replacement synthetic quality suite pending.'
+
+      - name: Independent synthetic benchmark
+        run: "$RUNNER_TEMP/test-venv/bin/python scripts/benchmark_upstream.py"
