@@ -4,8 +4,8 @@ from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 from extensions.gateway import Gateway, Principal
 
-def build_server(gateway: Gateway):
-    mcp = FastMCP("MCP Memory Server")
+def build_server(gateway: Gateway, *, remote=False):
+    mcp = FastMCP("MCP Memory Server",stateless_http=True,json_response=True) if remote else FastMCP("MCP Memory Server")
 
     @mcp.tool()
     def memory_bootstrap(max_bytes: int = 12000, max_claims: int = 64) -> str:
@@ -48,7 +48,7 @@ def build_server(gateway: Gateway):
         """Record task completion; this does not certify test evidence."""
         return gateway.complete(task,fence,result)
 
-    if gateway._identity.role == "supervisor":
+    if remote or gateway._identity.role == "supervisor":
         @mcp.tool()
         def task_enqueue(task: str, payload: str, priority: int = 0) -> bool:
             """Enqueue a project task."""
