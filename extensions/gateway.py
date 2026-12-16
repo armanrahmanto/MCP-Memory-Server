@@ -1,0 +1,67 @@
+"""Internal gateway facade. Identity must be bound by an authenticated transport."""
+from dataclasses import dataclass
+from pathlib import Path
+from extensions.evidence import EvidenceLedger
+from extensions.fold import MemoryFold
+from extensions.context import ContextBuilder
+from extensions.tasks import TaskQueue
+from extensions.checkpoints import Checkpoints
+
+@dataclass(frozen=True)
+class Principal:
+    agent: str
+    project: str
+    role: str
+
+class Gateway:
+    def __init__(self, path, principal: Principal):
+        if principal.role not in ("worker","supervisor"):
+            raise PermissionError("Unknown role")
+        TaskQueue._validate(principal.agent,principal.project)
+        self._identity = principal
+        self.ledger = EvidenceLedger(Path(path))
+        self.fold = MemoryFold(self.ledger)
+        self.context = ContextBuilder(self.fold)
+        self.tasks = TaskQueue(path)
+        self.checkpoints = Checkpoints(self.tasks)
+        self.tasks.register(principal.project,principal.agent)
+
+    def _supervisor(self):
+        if self._identity.role != "supervisor":
+            raise PermissionError("Supervisor required")
+
+    def observe(self,event_id,claim_key,value):
+        p=self._identity
+        return self.ledger.append(p.project,event_id,claim_key,value,"agent:"+p.agent)
+
+    def bootstrap(self,max_bytes=12000,max_claims=64):
+        self.fold.advance()
+        return self.context.build(self._identity.project,max_bytes=max_bytes,max_claims=max_claims)
+
+    def enqueue(self,task,payload,priority=0):
+        self._supervisor()
+        return self.tasks.enqueue(self._identity.project,task,payload,priority)
+
+    def claim(self,seconds=300):
+        p=self._identity
+        return self.tasks.claim(p.project,p.agent,seconds)
+
+    def heartbeat(self,task,fence,seconds=300):
+        p=self._identity
+        return self.tasks.heartbeat(p.project,p.agent,task,fence,seconds)
+
+    def save_checkpoint(self,task,fence,event,state):
+        p=self._identity
+        return self.checkpoints.save(p.project,p.agent,task,fence,event,state)
+
+    def load_checkpoint(self,task,fence):
+        p=self._identity
+        return self.checkpoints.load(p.project,p.agent,task,fence)
+
+    def complete(self,task,fence,result):
+        p=self._identity
+        return self.tasks.complete(p.project,p.agent,task,fence,result)
+
+    def watchdog(self):
+        self._supervisor()
+        return self.checkpoints.watchdog(self._identity.project)
