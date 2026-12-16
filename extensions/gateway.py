@@ -1,6 +1,8 @@
 """Internal gateway facade. Identity must be bound by an authenticated transport."""
 from dataclasses import dataclass
 from pathlib import Path
+import logging
+import json
 from extensions.evidence import EvidenceLedger
 from extensions.fold import MemoryFold
 from extensions.context import ContextBuilder
@@ -15,7 +17,7 @@ class Principal:
     role: str
 
 class Gateway:
-    def __init__(self, path, principal: Principal):
+    def __init__(self, path, principal: Principal, *, alternate_index=None):
         if principal.role not in ("worker","supervisor"):
             raise PermissionError("Unknown role")
         TaskQueue._validate(principal.agent,principal.project)
@@ -27,6 +29,7 @@ class Gateway:
         self.checkpoints = Checkpoints(self.tasks)
         self.tasks.register(principal.project,principal.agent)
         self.knowledge = CodingKnowledge(path)
+        self._alternate_index = alternate_index
 
     def _supervisor(self):
         if self._identity.role != "supervisor":
@@ -41,7 +44,22 @@ class Gateway:
         return self.context.build(self._identity.project,max_bytes=max_bytes,max_claims=max_claims)
 
     def recall_knowledge(self,query,max_bytes=6000,limit=12,language=None,domain=None):
-        return self.knowledge.recall(self._identity.project,query,max_bytes=max_bytes,limit=limit,language=language,domain=domain)
+        # Always validate scope and limits through the authoritative engine first.
+        options=dict(max_bytes=max_bytes,limit=limit,language=language,domain=domain)
+        primary=self.knowledge.recall(self._identity.project,query,**options)
+        if self._alternate_index is None or json.loads(primary)["items"]:
+            return primary
+        # Optional secondary search only on an empty primary result.
+        try:
+            alternate=self._alternate_index.recall(self._identity.project,query,**options)
+            if not isinstance(alternate,str) or len(alternate.encode())>max_bytes:
+                return primary
+            return alternate
+        except PermissionError:
+            raise
+        except Exception:
+            logging.getLogger(__name__).warning("Optional retrieval index unavailable")
+            return primary
 
     def enqueue(self,task,payload,priority=0):
         self._supervisor()
