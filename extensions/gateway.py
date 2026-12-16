@@ -6,6 +6,7 @@ from extensions.fold import MemoryFold
 from extensions.context import ContextBuilder
 from extensions.tasks import TaskQueue
 from extensions.checkpoints import Checkpoints
+from extensions.knowledge import CodingKnowledge
 
 @dataclass(frozen=True)
 class Principal:
@@ -25,6 +26,7 @@ class Gateway:
         self.tasks = TaskQueue(path)
         self.checkpoints = Checkpoints(self.tasks)
         self.tasks.register(principal.project,principal.agent)
+        self.knowledge = CodingKnowledge(path)
 
     def _supervisor(self):
         if self._identity.role != "supervisor":
@@ -37,6 +39,9 @@ class Gateway:
     def bootstrap(self,max_bytes=12000,max_claims=64):
         self.fold.advance()
         return self.context.build(self._identity.project,max_bytes=max_bytes,max_claims=max_claims)
+
+    def recall_knowledge(self,query,max_bytes=6000,limit=12,language=None,domain=None):
+        return self.knowledge.recall(self._identity.project,query,max_bytes=max_bytes,limit=limit,language=language,domain=domain)
 
     def enqueue(self,task,payload,priority=0):
         self._supervisor()
