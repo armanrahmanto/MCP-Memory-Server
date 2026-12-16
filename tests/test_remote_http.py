@@ -4,8 +4,6 @@ import tempfile
 import unittest
 from pathlib import Path
 import httpx
-from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
 from extensions.auth import AgentAuth
 from extensions.knowledge import CodingKnowledge
 from remote_server import create_app
@@ -26,7 +24,7 @@ class RemoteHTTPTests(unittest.TestCase):
                 # Enter the underlying SDK application's lifespan explicitly.
                 async with app.app.router.lifespan_context(app.app):
                     transport=httpx.ASGITransport(app=app)
-                    async with httpx.AsyncClient(transport=transport,base_url="http://localhost") as http:
+                    async with httpx.AsyncClient(transport=transport,base_url="http://127.0.0.1:8769") as http:
                         async def rpc(token,method,params=None,request_id=1):
                             body={"jsonrpc":"2.0","id":request_id,"method":method}
                             if params is not None: body["params"]=params
