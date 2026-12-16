@@ -22,7 +22,7 @@ class DisasterRecoveryTests(unittest.TestCase):
             g=Gateway(memory,Principal("admin","p","supervisor"))
             g.ledger.append("p","proof","rule","trusted","review",verified=True)
             g.knowledge.configure("p","python","crypto")
-            g.knowledge.publish_reviewed("project:p","guard","regression","bounds guard","synthetic review")
+            g.knowledge.publish_reviewed("project/p","guard","regression","bounds guard","synthetic review")
             d=RemoteDispatch(memory,auth)
             d.call(admin,"task_enqueue",{"task":"a","payload":"work"})
             d.call(admin,"task_enqueue",{"task":"b","payload":"work"})
