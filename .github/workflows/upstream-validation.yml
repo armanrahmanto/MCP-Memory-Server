@@ -1,0 +1,35 @@
+name: Upstream validation
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Fetch pinned upstream
+        run: python scripts/bootstrap_upstream.py
+      - name: Isolated upstream tests
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/test-venv"
+          source "$RUNNER_TEMP/test-venv/bin/activate"
+          python -m pip install pytest
+          mkdir -p "$RUNNER_TEMP/upstream-test"
+          cp -a workspace/agentmem "$RUNNER_TEMP/upstream-test/agentmem"
+          cd "$RUNNER_TEMP/upstream-test"
+          python -m pytest agentmem/tests -q
