@@ -1,0 +1,4 @@
+# Incremental memory fold design
+Keep Agentmem core pinned and unchanged. Use exact normalized identity within a project and explicit claim keys, not global similarity clustering. A fold is a projection of immutable evidence, not deletion. Unverified observations cannot replace verified lessons. Conflicting verified claims require explicit review; age alone cannot revoke a regression rule.
+ 
+Implementation gate: transactional append-only evidence ledger with idempotent event IDs, project-scoped keys, indexed lookup, bounded retrieval, deterministic replay and conflict reporting. Store only synthetic records in tests; runtime databases live outside the public checkout. Agent identity and evidence verification must be enforced by the eventual gateway, not trusted from caller-supplied strings. Do not expose the extension to production until concurrency, authorization, crash recovery and integration tests pass.
