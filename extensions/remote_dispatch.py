@@ -1,5 +1,7 @@
 """Transport-independent authenticated dispatch. Not a public network listener."""
 import inspect
+from collections import OrderedDict
+from threading import Lock
 from extensions.gateway import Gateway
 
 TOOLS={
@@ -18,6 +20,20 @@ class RemoteDispatch:
     def __init__(self,path,auth):
         self.path=path
         self.auth=auth
+        self._cache=OrderedDict()
+        self._lock=Lock()
+
+    def _gateway(self,principal):
+        # Cache only immutable server-bound identities, never credentials or results.
+        with self._lock:
+            gateway=self._cache.get(principal)
+            if gateway is None:
+                gateway=Gateway(self.path,principal)
+                self._cache[principal]=gateway
+                if len(self._cache)>64:
+                    self._cache.popitem(last=False)
+            self._cache.move_to_end(principal)
+            return gateway
 
     def list_tools(self,token):
         principal=self.auth.authenticate(token)
@@ -32,7 +48,7 @@ class RemoteDispatch:
             method=SUPERVISOR_TOOLS.get(tool)
         if method is None:
             raise PermissionError("Tool not authorized")
-        gateway=Gateway(self.path,principal)
+        gateway=self._gateway(principal)
         handler=getattr(gateway,method)
         bound=inspect.signature(handler).bind(**arguments)
         return handler(*bound.args,**bound.kwargs)
