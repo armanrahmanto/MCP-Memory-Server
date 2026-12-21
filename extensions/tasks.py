@@ -61,6 +61,11 @@ class TaskQueue:
             now=time.time()
             if not db.execute("SELECT 1 FROM task_agent WHERE project=? AND agent=?",(project,agent)).fetchone():
                 raise PermissionError("Unregistered agent")
+            # Existing M12 projects remain compatible until explicitly controlled.
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_control'").fetchone():
+                policy=db.execute("SELECT state FROM project_control WHERE project=?",(project,)).fetchone()
+                if policy is not None and policy[0]!="running":
+                    return None
             db.execute("UPDATE task_agent SET heartbeat=? WHERE project=? AND agent=?",(now,project,agent))
             db.execute("""UPDATE task_queue SET status='blocked',lease_until=NULL
                 WHERE project=? AND status='leased' AND lease_until<=? AND fence>=?""",

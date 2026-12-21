@@ -1,0 +1,5 @@
+# Project context versioning (M8.3b)
+
+Trusted offline API: `supersede(path, project, claim, event, expected_seq=..., value=..., reviewer=..., reference=...)`. Independently review all conflicting evidence and the replacement. The latest verified sequence is checked inside a write transaction. The replacement is an append-only verified event with provenance and a reserved source prefix. Old evidence stays intact; fold, ledger resolution and integrity audit use the latest supersession boundary. Later contradictory verified evidence still causes conflict. Exact event retries are safe. No worker publication or automatic evidence verification is introduced.
+
+Do not use an older server on a database containing supersession events: older projections cannot interpret them. Before rollout, test backup, restore and rollback using synthetic versioned data. Rollback requires a compatible pre-upgrade snapshot and reconciliation of later work. CLI integration remains separate. Keep private records outside the public checkout.

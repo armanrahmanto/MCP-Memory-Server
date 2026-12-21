@@ -1,5 +1,6 @@
 """Append-only evidence ledger. Trusted internal API, not an authorization boundary."""
 import sqlite3
+import re
 from pathlib import Path
 
 class EvidenceLedger:
@@ -43,9 +44,29 @@ class EvidenceLedger:
             raise ValueError("Invalid evidence field")
         if type(verified) is not bool:
             raise ValueError("verified must be boolean")
+        # Internal marker IDs cannot be supplied by clients. Scope valid markers
+        # to the authenticated source without changing the public marker protocol.
+        if event_id.startswith("instruction-marker:"):
+            raise PermissionError("Reserved internal marker namespace")
+        legacy_event=None
+        marker=re.fullmatch(r"(instruction:[0-9a-f]{32}):(received|completed|failed)",event_id)
+        if not verified and source.startswith("agent:") and marker and claim_key==marker[1]:
+            from extensions.knowledge import identifier
+            agent=identifier(source[6:])
+            legacy_event=event_id
+            event_id="instruction-marker:"+agent+":"+event_id
+            fields=(project,event_id,claim_key,value,source)
         from contextlib import closing
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            if legacy_event is not None:
+                legacy=db.execute("""SELECT value FROM evidence WHERE project=? AND event_id=?
+                    AND claim_key=? AND source=? AND verified=0""",
+                    (project,legacy_event,claim_key,source)).fetchone()
+                if legacy is not None:
+                    if legacy[0]!=value:
+                        raise ValueError("Event identity collision")
+                    return False
             old = db.execute("SELECT claim_key,value,source,verified FROM evidence WHERE project=? AND event_id=?", fields[:2]).fetchone()
             payload = (*fields[2:],int(verified))
             if old is not None:
@@ -67,6 +88,30 @@ class EvidenceLedger:
     def resolve(self, project, claim_key):
         from contextlib import closing
         with closing(self._connect()) as db:
-            rows = db.execute("SELECT DISTINCT value FROM evidence WHERE project=? AND claim_key=? AND verified=1 ORDER BY value LIMIT 2",(project,claim_key)).fetchall()
+            rows = db.execute("SELECT DISTINCT value FROM evidence WHERE project=? AND claim_key=? AND verified=1 AND seq>=COALESCE((SELECT MAX(seq) FROM evidence WHERE project=? AND claim_key=? AND verified=1 AND source GLOB 'supersede:*'),0) ORDER BY value LIMIT 2",(project,claim_key,project,claim_key)).fetchall()
         return {"status":"unverified" if not rows else "verified" if len(rows)==1 else "conflict",
                 "value":rows[0][0] if len(rows)==1 else None}
+
+
+    def instruction_status(self, project, agent, event):
+        """Read agent-reported markers only; never treat them as verified results."""
+        from contextlib import closing
+        from extensions.knowledge import identifier
+        identifier(project)
+        identifier(agent)
+        if not isinstance(event,str) or not re.fullmatch(r"[0-9a-f]{32}",event):
+            raise ValueError("Invalid instruction ID")
+        key="instruction:"+event
+        legacy=tuple(key+":"+m for m in ("received","completed","failed"))
+        scoped=tuple("instruction-marker:"+agent+":"+e for e in legacy)
+        with closing(self._connect()) as db:
+            rows=db.execute("""SELECT event_id,value,seq FROM evidence
+                WHERE project=? AND source=? AND claim_key=? AND verified=0
+                AND event_id IN (?,?,?,?,?,?) ORDER BY seq""",
+                (project,"agent:"+agent,key,*legacy,*scoped)).fetchall()
+        markers=[row[0].rsplit(":",1)[1] for row in rows]
+        valid={(): "pending", ("received",): "received",
+               ("received","completed"): "completed", ("received","failed"): "failed"}
+        return {"status":valid.get(tuple(markers),"conflict"),
+                "reports":[{"marker":m,"value":row[1],"seq":row[2]}
+                           for m,row in zip(markers,rows)],"verified":False}

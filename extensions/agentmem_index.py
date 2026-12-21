@@ -4,9 +4,14 @@ Use a separate, private database. Only a trusted maintenance process writes the
 index. Never expose upstream tools or raw index records to MCP clients.
 """
 import json
+import hashlib
 from contextlib import closing
 from pathlib import Path
 from extensions.knowledge import identifier
+
+def index_source(mid,scope,claim,category,summary):
+    payload=json.dumps([scope,claim,category,summary],ensure_ascii=True,separators=(",",":"))
+    return str(mid)+":"+hashlib.sha256(payload.encode()).hexdigest()
 
 class AgentmemIndex:
     def __init__(self, catalogue, store):
@@ -33,7 +38,7 @@ class AgentmemIndex:
                 WHERE id>? ORDER BY id LIMIT ?""",(after_id,limit)).fetchall()
         for mid,scope,claim,category,summary in rows:
             self.store.remember(f"{claim} {category} {summary}",tier="core",
-                                source=str(mid),namespace=scope)
+                                source=index_source(mid,scope,claim,category,summary),namespace=scope)
         return {"cursor":rows[-1][0] if rows else after_id,"processed":len(rows)}
 
     def recall(self, project, query, *, language=None, domain=None, limit=12, max_bytes=6000):
@@ -59,12 +64,15 @@ class AgentmemIndex:
             for scope in sorted(scopes):
                 for rank,hit in enumerate(self.store.recall(query,namespace=scope,limit=limit*2)):
                     source=hit.get("source","")
-                    if not isinstance(source,str) or not source.isascii() or not source.isdecimal() or len(source)>18:
+                    if not isinstance(source,str) or len(source)>83:
                         continue
-                    mid=int(source)
+                    ident,sep,digest=source.partition(":")
+                    if not sep or not ident.isascii() or not ident.isdecimal() or len(ident)>18:
+                        continue
+                    mid=int(ident)
                     row=db.execute("""SELECT scope,claim,category,summary,reference
                         FROM coding_knowledge WHERE id=? AND active=1 AND scope=?""",(mid,scope)).fetchone()
-                    if row is None: continue
+                    if row is None or source!=index_source(mid,*row[:4]): continue
                     score=1/(60+rank)
                     candidates[mid]=(score,row)
             seen=set()

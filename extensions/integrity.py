@@ -21,20 +21,28 @@ def audit(path):
             WHERE e.seq IS NULL OR e.project!=f.project OR e.claim_key!=f.claim_key OR f.last_seq>?""",
             (cursor[0] if cursor else -1,)).fetchone()[0]
         # Independently derive the expected projection from the evidence prefix.
-        mismatch=db.execute("""WITH expected AS (
+        mismatch=db.execute("""WITH boundaries AS (
+            SELECT project,claim_key,MAX(seq) AS boundary FROM evidence
+            WHERE seq<=? AND verified=1 AND source GLOB 'supersede:*'
+            GROUP BY project,claim_key
+        ), effective AS (
+            SELECT e.* FROM evidence e LEFT JOIN boundaries b
+                ON e.project=b.project AND e.claim_key=b.claim_key
+            WHERE e.seq<=? AND e.seq>=COALESCE(b.boundary,0)
+        ), expected AS (
             SELECT project,claim_key,
                 CASE COUNT(DISTINCT CASE WHEN verified=1 THEN value END)
                     WHEN 0 THEN 'unverified' WHEN 1 THEN 'verified' ELSE 'conflict' END AS status,
                 CASE WHEN COUNT(DISTINCT CASE WHEN verified=1 THEN value END)=1
                     THEN MAX(CASE WHEN verified=1 THEN value END) END AS value,
                 COALESCE(MAX(CASE WHEN verified=1 THEN seq END),MAX(seq)) AS last_seq
-            FROM evidence WHERE seq<=? GROUP BY project,claim_key
+            FROM effective GROUP BY project,claim_key
         ), missing AS (
             SELECT * FROM expected EXCEPT SELECT project,claim_key,status,value,last_seq FROM fold_claim
         ), extra AS (
             SELECT project,claim_key,status,value,last_seq FROM fold_claim EXCEPT SELECT * FROM expected
         ) SELECT (SELECT COUNT(*) FROM missing)+(SELECT COUNT(*) FROM extra)""",
-            (cursor[0] if cursor else -1,)).fetchone()[0]
+            (cursor[0] if cursor else -1,)*2).fetchone()[0]
         return {"projection_mismatch":mismatch,"integrity":integrity,"quota_consistent":actual==expected,
                 "fold_cursor_valid":valid_cursor,"invalid_projection_refs":invalid,
                 "pending_fold":latest-cursor[0] if valid_cursor else None,

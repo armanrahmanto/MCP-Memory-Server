@@ -29,6 +29,18 @@ def restore_memory(snapshot_dir,destination):
             quarantined=db.execute("""UPDATE task_queue SET status='blocked',owner=NULL,lease_until=NULL
                 WHERE status IN ('queued','leased')""").rowcount
             db.execute("DELETE FROM task_agent")
+            tables={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "project_control" in tables:
+                db.execute("UPDATE project_control SET state='stopped'")
+            if "controller_state" in tables:
+                # Snapshot rollback may hide later external sends. Never resume automatically.
+                db.execute("UPDATE controller_state SET enabled=0,state='recovery_required'")
+            if "trigger_control" in tables:
+                db.execute("UPDATE trigger_control SET enabled=0")
+                if "trigger_execution" in tables:
+                    db.execute("""INSERT OR IGNORE INTO trigger_execution(event,state,updated)
+                        SELECT event,'waiting',created FROM trigger_event WHERE state='reserved'""")
+                db.execute("UPDATE trigger_event SET state='cancelled' WHERE state='reserved'")
         if not audit(stage)["ok"]:
             raise ValueError("Restored memory integrity audit failed")
         with stage.open("rb") as stream:
