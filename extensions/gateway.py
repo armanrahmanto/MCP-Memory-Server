@@ -35,11 +35,11 @@ class Gateway:
         if self._identity.role != "supervisor":
             raise PermissionError("Supervisor required")
 
-    def observe(self,event_id,claim_key,value):
+    def observe(self,event_id,claim_key,value,*,claims=None):
         if isinstance(event_id,str) and event_id.startswith(("review:","supersede:")):
             raise PermissionError("Reserved review event namespace")
         p=self._identity
-        return self.ledger.append(p.project,event_id,claim_key,value,"agent:"+p.agent)
+        return self.ledger.append(p.project,event_id,claim_key,value,"agent:"+p.agent,claims=claims)
 
     def bootstrap(self,max_bytes=12000,max_claims=64):
         self.fold.advance()

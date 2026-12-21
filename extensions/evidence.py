@@ -38,18 +38,23 @@ class EvidenceLedger:
     def _connect(self):
         return sqlite3.connect(self.path, timeout=10)
 
-    def append(self, project, event_id, claim_key, value, source, *, verified=False):
+    def append(self, project, event_id, claim_key, value, source, *, verified=False, claims=None):
         fields = (project,event_id,claim_key,value,source)
         if any(not isinstance(x,str) or not x.strip() or len(x)>16384 for x in fields):
             raise ValueError("Invalid evidence field")
         if type(verified) is not bool:
             raise ValueError("verified must be boolean")
+        if claims is not None:
+            from extensions.atomic_claims import normalize, record
+            rows = normalize(claims)
         # Internal marker IDs cannot be supplied by clients. Scope valid markers
         # to the authenticated source without changing the public marker protocol.
         if event_id.startswith("instruction-marker:"):
             raise PermissionError("Reserved internal marker namespace")
         legacy_event=None
         marker=re.fullmatch(r"(instruction:[0-9a-f]{32}):(received|completed|failed)",event_id)
+        if marker and claims is not None:
+            raise ValueError("Instruction markers cannot carry claims")
         if not verified and source.startswith("agent:") and marker and claim_key==marker[1]:
             from extensions.knowledge import identifier
             agent=identifier(source[6:])
@@ -72,6 +77,9 @@ class EvidenceLedger:
             if old is not None:
                 if old != payload:
                     raise ValueError("Event identity collision")
+                if claims is not None:
+                    seq=db.execute("SELECT seq FROM evidence WHERE project=? AND event_id=?",fields[:2]).fetchone()[0]
+                    record(db,project,seq,rows,retry=True)
                 return False
             if not verified and source.startswith("agent:"):
                 if any(len(x.encode("utf-8"))>4096 for x in fields):
@@ -82,7 +90,9 @@ class EvidenceLedger:
                     row=db.execute("SELECT n FROM observation_count WHERE scope=? AND project=? AND source=?",key).fetchone()
                     if row and row[0]>=limit:
                         raise ValueError("Observation quota exhausted")
-            db.execute("INSERT INTO evidence(project,event_id,claim_key,value,source,verified) VALUES(?,?,?,?,?,?)", (*fields,int(verified)))
+            cursor=db.execute("INSERT INTO evidence(project,event_id,claim_key,value,source,verified) VALUES(?,?,?,?,?,?)", (*fields,int(verified)))
+            if claims is not None:
+                record(db,project,cursor.lastrowid,rows)
             return True
 
     def resolve(self, project, claim_key):

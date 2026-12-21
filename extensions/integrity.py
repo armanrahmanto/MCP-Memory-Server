@@ -43,7 +43,18 @@ def audit(path):
             SELECT project,claim_key,status,value,last_seq FROM fold_claim EXCEPT SELECT * FROM expected
         ) SELECT (SELECT COUNT(*) FROM missing)+(SELECT COUNT(*) FROM extra)""",
             (cursor[0] if cursor else -1,)*2).fetchone()[0]
-        return {"projection_mismatch":mismatch,"integrity":integrity,"quota_consistent":actual==expected,
+        claim_errors=0
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='claim_version'").fetchone():
+            claim_errors=db.execute("""SELECT COUNT(*) FROM claim_version c
+                LEFT JOIN evidence e ON e.seq=c.evidence_seq
+                LEFT JOIN claim_version n ON n.id=c.superseded_by
+                WHERE e.seq IS NULL OR e.project!=c.project OR
+                (c.superseded_by IS NOT NULL AND
+                    (n.id IS NULL OR n.id<=c.id OR n.project!=c.project OR
+                    n.subject!=c.subject OR n.predicate!=c.predicate OR n.qualifier!=c.qualifier OR
+                    c.effective_until IS NULL OR n.effective_from IS NULL OR
+                    c.effective_until!=n.effective_from))""").fetchone()[0]
+        return {"claim_errors":claim_errors,"projection_mismatch":mismatch,"integrity":integrity,"quota_consistent":actual==expected,
                 "fold_cursor_valid":valid_cursor,"invalid_projection_refs":invalid,
                 "pending_fold":latest-cursor[0] if valid_cursor else None,
-                "ok":integrity and actual==expected and valid_cursor and invalid==0 and mismatch==0}
+                "ok":integrity and actual==expected and valid_cursor and invalid==0 and mismatch==0 and claim_errors==0}
