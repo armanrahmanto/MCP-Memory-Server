@@ -2,16 +2,19 @@
 from contextlib import closing
 from extensions.knowledge import identifier
 
+def install_review_schema(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS observation_review(
+        seq INTEGER PRIMARY KEY REFERENCES evidence(seq),
+        decision TEXT NOT NULL CHECK(decision IN ('accepted','rejected')),
+        reviewer TEXT NOT NULL, reference TEXT NOT NULL)""")
+    db.execute("""CREATE INDEX IF NOT EXISTS evidence_review_pending
+        ON evidence(project,seq) WHERE verified=0 AND source LIKE 'agent:%'""")
+
 class ReviewQueue:
     def __init__(self,ledger):
         self.ledger=ledger
         with closing(ledger._connect()) as db, db:
-            db.execute("""CREATE TABLE IF NOT EXISTS observation_review(
-                seq INTEGER PRIMARY KEY REFERENCES evidence(seq),
-                decision TEXT NOT NULL CHECK(decision IN ('accepted','rejected')),
-                reviewer TEXT NOT NULL, reference TEXT NOT NULL)""")
-            db.execute("""CREATE INDEX IF NOT EXISTS evidence_review_pending
-                ON evidence(project,seq) WHERE verified=0 AND source LIKE 'agent:%'""")
+            install_review_schema(db)
 
     def pending(self,project,*,after=0,limit=50):
         identifier(project)
