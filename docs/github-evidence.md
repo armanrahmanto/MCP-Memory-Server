@@ -1,0 +1,5 @@
+# GitHub metadata evidence (M8.4a)
+
+Trusted controller only. Configure a private mapping of project to repository name, immutable numeric repository ID and allowed workflow IDs. Use a read-only GitHub credential outside the repository. `GitHubEvidence(reader, profiles).verify(project, revision, pr_number, run_id)` checks a full commit SHA, merged PR targeting the repository default branch, and a successful completed push workflow on that same revision and repository. The reader uses bounded HTTPS responses and rejects redirects. Failures propagate; no publication occurs.
+
+This is metadata validation only. A successful workflow is not proof that a specific test ran, that artifacts are authentic, or that a proposed rule is true. Workflow definitions, required jobs, run attempts and artifact digests must be independently validated before automated promotion. Use existing signed regression attestation and artifact ingestion for that purpose. No live GitHub credentials or private project profiles in this public repository. Synthetic fixtures only. No new worker-facing MCP tools.

@@ -20,15 +20,17 @@ class MemoryFold:
         with closing(self.ledger._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             cursor = db.execute("SELECT seq FROM fold_cursor WHERE singleton=1").fetchone()[0]
-            events = db.execute("SELECT seq,project,claim_key,value,verified FROM evidence WHERE seq>? ORDER BY seq LIMIT ?", (cursor,limit)).fetchall()
-            for seq, project, key, value, verified in events:
+            events = db.execute("SELECT seq,project,claim_key,value,verified,source FROM evidence WHERE seq>? ORDER BY seq LIMIT ?", (cursor,limit)).fetchall()
+            for seq, project, key, value, verified, source in events:
                 old = db.execute("SELECT status,value FROM fold_claim WHERE project=? AND claim_key=?", (project,key)).fetchone()
                 status, active = old or ("unverified",None)
                 # Untrusted observations cannot refresh trusted claim priority.
                 if not verified and status in ("verified","conflict"):
                     cursor = seq
                     continue
-                if verified and status != "conflict":
+                if verified and source.startswith("supersede:"):
+                    status, active = "verified", value
+                elif verified and status != "conflict":
                     if status == "verified" and active != value:
                         status, active = "conflict", None
                     else:

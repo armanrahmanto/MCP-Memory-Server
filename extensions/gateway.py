@@ -36,6 +36,8 @@ class Gateway:
             raise PermissionError("Supervisor required")
 
     def observe(self,event_id,claim_key,value):
+        if isinstance(event_id,str) and event_id.startswith(("review:","supersede:")):
+            raise PermissionError("Reserved review event namespace")
         p=self._identity
         return self.ledger.append(p.project,event_id,claim_key,value,"agent:"+p.agent)
 
