@@ -33,3 +33,20 @@ class ContextTests(unittest.TestCase):
             self.assertEqual(data["claims"][0]["status"],"conflict")
             self.assertIsNone(data["claims"][0]["value"])
             self.assertTrue(data["truncated"])
+
+    def test_exact_ascii_json_budget_and_unicode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger=EvidenceLedger(Path(tmp)/"context.sqlite3")
+            fold=MemoryFold(ledger)
+            builder=ContextBuilder(fold)
+            ledger.append("a","1","first","文"*180,"synthetic",verified=True)
+            ledger.append("a","2","second","quote \" and slash \\ "*20,"synthetic",verified=True)
+            fold.advance()
+            full=builder.build("a")
+            budget=len(full.encode())
+            self.assertGreater(budget,1024)
+            self.assertEqual(builder.build("a",max_bytes=budget),full)
+            shorter=builder.build("a",max_bytes=budget-1)
+            self.assertLessEqual(len(shorter.encode()),budget-1)
+            self.assertTrue(json.loads(shorter)["truncated"])
+            self.assertEqual(len(json.loads(shorter)["claims"]),1)

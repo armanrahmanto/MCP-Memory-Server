@@ -58,18 +58,28 @@ class ContextBuilder:
                 return encode(result)
             # Preserve the legacy fast path when this project has no structured evidence.
             temporal=temporal and db.execute("SELECT 1 FROM claim_version WHERE project=? LIMIT 1",(project,)).fetchone()
+            # JSON is ASCII with these encoder options. Account for each item
+            # once instead of reserializing the growing response for every key.
+            size=len(encode(result))
             for status in ("conflict","verified"):
                 rows = db.execute("""SELECT claim_key,value,last_seq FROM fold_claim
                     WHERE project=? AND status=? ORDER BY last_seq DESC,claim_key LIMIT ?""",
                     (project,status,max_claims+1))
                 for key,value,seq in rows:
                     if len(result["claims"])>=max_claims:
-                        result["truncated"]=True
+                        if not result["truncated"]:
+                            result["truncated"]=True
+                            size-=1
                         break
                     item=read_key(db,project,key,as_of) if temporal else None
-                    result["claims"].append(item if item is not None else
-                        {"key":key,"status":status,"value":value,"seq":seq})
-                    if len(encode(result).encode())>max_bytes:
-                        result["claims"].pop()
-                        result["truncated"]=True
+                    if item is None:
+                        item={"key":key,"status":status,"value":value,"seq":seq}
+                    added=len(encode(item))+bool(result["claims"])
+                    if size+added>max_bytes:
+                        if not result["truncated"]:
+                            result["truncated"]=True
+                            size-=1
+                    else:
+                        result["claims"].append(item)
+                        size+=added
             return encode(result)
