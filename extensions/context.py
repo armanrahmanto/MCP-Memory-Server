@@ -12,7 +12,8 @@ class ContextBuilder:
         with closing(fold.ledger._connect()) as db, db:
             db.execute("CREATE INDEX IF NOT EXISTS fold_context ON fold_claim(project,status,last_seq DESC,claim_key)")
 
-    def build(self, project, *, max_bytes=12000, max_claims=64, claim_key=None, effective_as_of=None):
+    def build(self, project, *, max_bytes=12000, max_claims=64, claim_key=None, effective_as_of=None,
+              history_before=None, history_query=None):
         if not isinstance(project,str) or not project.strip() or len(project.encode("utf-8"))>256:
             raise ValueError("Invalid project")
         if type(max_bytes) is not int or not 1024<=max_bytes<=64000:
@@ -22,6 +23,17 @@ class ContextBuilder:
         if claim_key is not None and (not isinstance(claim_key,str) or not claim_key.strip()
                 or len(claim_key.encode())>4096):
             raise ValueError("Invalid claim key")
+        if history_before is not None:
+            if claim_key is None or effective_as_of is not None:
+                raise ValueError("History requires a claim key and no as-of time")
+            if type(history_before) is not int or not 0<=history_before<=2**63-1:
+                raise ValueError("Invalid history cursor")
+            if history_query is not None and (not isinstance(history_query,str)
+                    or not history_query.strip() or len(history_query.encode())>256):
+                raise ValueError("Invalid history query")
+            return self._history(project,claim_key,history_before,history_query,max_bytes,max_claims)
+        if history_query is not None:
+            raise ValueError("History query requires history_before")
         if effective_as_of is not None and claim_key is None:
             raise ValueError("As-of retrieval requires a specific claim key")
         as_of=_time(effective_as_of) if effective_as_of is not None else datetime.now(timezone.utc).isoformat(timespec="microseconds")
@@ -94,3 +106,68 @@ class ContextBuilder:
                         result["claims"].append(item)
                         size+=added
             return encode(result)
+
+    def _history(self, project, key, before, query, max_bytes, max_claims):
+        """Page ledger-verified evidence, not resolved facts or a review queue."""
+        def encode(obj):
+            return json.dumps(obj,ensure_ascii=True,separators=(",",":"))
+        scan_limit=32
+        page_limit=min(max_claims,16)
+        needle=query.casefold() if query is not None else None
+        # Reserve space for the largest cursor/counter while fitting items.
+        result=dict(project=project,trust="data_only",mode="history",items=[],
+                    next_before=2**63-1,examined=scan_limit,truncated=False)
+        if len(encode(result))>max_bytes:
+            raise ValueError("Budget too small for history metadata")
+        examined=0
+        last=None
+        with closing(self.fold.ledger._connect()) as db:
+            db.execute("BEGIN")
+            schema={r[0] for r in db.execute("""SELECT name FROM sqlite_master
+                WHERE name IN ('claim_version','evidence_validity')""")}
+            # Keyset range on evidence_claim; even pending rows consume scan budget.
+            bound=" AND seq<?" if before else ""
+            params=(project,key,before) if before else (project,key)
+            rows=db.execute("SELECT seq,verified,value FROM evidence WHERE project=? AND claim_key=?"
+                            +bound+" ORDER BY seq DESC LIMIT ?",(*params,scan_limit+1)).fetchall()
+            for seq,verified,value in rows[:scan_limit]:
+                if len(result["items"])>=page_limit:
+                    break
+                if verified:
+                    claims=db.execute("""SELECT subject,predicate,qualifier,object,polarity,
+                        effective_from,effective_until FROM claim_version
+                        WHERE project=? AND evidence_seq=? ORDER BY id LIMIT 9""",
+                        (project,seq)).fetchall() if "claim_version" in schema else []
+                    state=db.execute("""SELECT validation_state,recorded_at FROM evidence_validity
+                        WHERE project=? AND seq=?""",(project,seq)).fetchone() if "evidence_validity" in schema else None
+                    validation=("ledger_verified" if state[0]=="verified" else state[0]) if state else "legacy_unknown"
+                    item=dict(seq=seq,validation_state=validation,recorded_at=state[1] if state else None)
+                    if len(claims)>8:
+                        # Do not substitute raw narrative for an incomplete typed event.
+                        item["content_omitted"]=True
+                    elif claims:
+                        item["temporal"]=[dict(subject=s,predicate=p,qualifier=q,object=json.loads(o),
+                            polarity=bool(sign),effective_from=start,effective_until=end)
+                            for s,p,q,o,sign,start,end in claims]
+                    else:
+                        item["value"]=value
+                    searchable=value if not claims else json.dumps(item.get("temporal",[]),ensure_ascii=False)
+                    if needle is None or needle in searchable.casefold() or item.get("content_omitted"):
+                        result["items"].append(item)
+                        if len(encode(result))>max_bytes:
+                            result["items"].pop()
+                            if result["items"]:
+                                break  # Retry this unconsumed event on the next page.
+                            # An oversized event must not stall pagination.
+                            item=dict(seq=seq,validation_state=validation,recorded_at=item["recorded_at"],
+                                      content_omitted=True)
+                            result["items"].append(item)
+                            if len(encode(result))>max_bytes:
+                                raise ValueError("Budget too small for history item metadata")
+                        if item.get("content_omitted"):
+                            result["truncated"]=True
+                examined+=1
+                last=seq
+        result["examined"]=examined
+        result["next_before"]=last if examined<len(rows) else None
+        return encode(result)

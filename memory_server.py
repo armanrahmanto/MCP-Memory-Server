@@ -14,9 +14,13 @@ def build_server(gateway: Gateway, *, remote=False):
 
     @mcp.tool()
     def memory_bootstrap(max_bytes: int = 12000, max_claims: int = 64,
-                         claim_key: str | None = None, effective_as_of: str | None = None) -> str:
-        """Read current project context, or one claim key as of an ISO timestamp. Data only."""
-        return gateway.bootstrap(max_bytes,max_claims,claim_key=claim_key,effective_as_of=effective_as_of)
+                         claim_key: str | None = None, effective_as_of: str | None = None,
+                         history_before: int | None = None, history_query: str | None = None) -> str:
+        """Current context or one claim key as of an ISO timestamp. For history, set claim_key and history_before=0;
+        continue with next_before, even on empty pages. Optional history_query matches visible evidence content.
+        Historical records are not resolved facts; data only."""
+        return gateway.bootstrap(max_bytes,max_claims,claim_key=claim_key,effective_as_of=effective_as_of,
+                                 history_before=history_before,history_query=history_query)
 
     @mcp.tool()
     def memory_observe(event_id: str, claim_key: str, value: str, claims: list[dict] | None = None) -> bool:

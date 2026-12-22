@@ -64,3 +64,9 @@ class RemoteDispatchTests(unittest.TestCase):
         self.assertEqual(json.loads(self.remote.call(self.other,"memory_bootstrap",args))["claims"],[])
         with self.assertRaises(TypeError):
             self.remote.call(self.other,"memory_bootstrap",dict(args,project="origin"))
+        history=dict(claim_key="policy",history_before=0,history_query="reviewed")
+        found=json.loads(self.remote.call(self.worker,"memory_bootstrap",history))
+        self.assertEqual(found["items"][0]["temporal"][0]["object"],"reviewed")
+        self.assertEqual(json.loads(self.remote.call(self.other,"memory_bootstrap",history))["items"],[])
+        with self.assertRaises(TypeError):
+            self.remote.call(self.other,"memory_bootstrap",dict(history,project="origin"))

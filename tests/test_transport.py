@@ -33,6 +33,11 @@ class TransportTests(unittest.TestCase):
                         raw=result.structuredContent or result.content[0].text
                         if isinstance(raw,dict): raw=raw["result"]
                         self.assertEqual(json.loads(raw)["items"][0]["claim"],"guard")
+                        result=await client.call_tool("memory_bootstrap",{"claim_key":"missing","history_before":0})
+                        self.assertFalse(result.isError)
+                        raw=result.structuredContent or result.content[0].text
+                        if isinstance(raw,dict): raw=raw["result"]
+                        self.assertEqual(json.loads(raw)["mode"],"history")
                         denied=await client.call_tool("knowledge_recall",{"query":"guard","language":"mq4"})
                         self.assertTrue(denied.isError)
                         result=await client.call_tool("task_enqueue",{"task":"test","payload":"synthetic"})
