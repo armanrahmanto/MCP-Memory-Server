@@ -80,6 +80,7 @@ class LegacyExtractionTests(unittest.TestCase):
         self.assertEqual(pending_count(self.path),1)
         self.assertEqual(self.page()["items"][0]["extraction"],"extracted")
         self.assertEqual(self.g.ledger.resolve("project","policy")["status"],"unverified")
+        self.assertEqual(json.loads(self.g.bootstrap(claim_key="policy",history_before=0))["items"],[])
 
     def test_atomic_and_stale_review(self):
         self.g.observe("one","policy","batal")
@@ -116,6 +117,12 @@ class LegacyExtractionTests(unittest.TestCase):
             self.assertEqual(result["claims"][0]["temporal"][0]["object"],expected)
             self.assertEqual(result["claims"][0]["temporal"][0]["validation_state"],"legacy_unknown")
         self.assertTrue(audit(self.path)["ok"])
+        history=json.loads(self.g.bootstrap(claim_key="policy",history_before=0))["items"]
+        self.assertEqual(history[1]["representation"]["kind"],"legacy_extraction")
+        self.assertEqual(history[1]["representation"]["decision"],"extracted")
+        self.assertEqual(history[1]["validation_state"],"legacy_unknown")
+        self.assertIsNone(history[1]["recorded_at"])
+        self.assertNotIn("value",history[1])
 
     def test_unknown_time_and_bilingual_note_never_guessed(self):
         self.trusted("old","policy","sekarang pakai C")
@@ -155,3 +162,53 @@ class LegacyExtractionTests(unittest.TestCase):
         self.g.observe("new","policy","synthetic")
         self.assertEqual(migrate(self.path),dict(version=4,legacy_high_water=1,created=True))
         self.assertEqual(self.page()["items"][0]["seq"],1)
+
+    def test_full_source_by_sequence(self):
+        value="文😀"*1000
+        self.trusted("long","policy",value)
+        self.g.ledger.append("peer","other","policy","peer","operator",verified=True)
+        migrate(self.path)
+        self.trusted("new","policy","new")
+        preview=self.page()["items"][0]
+        self.assertTrue(preview["truncated"])
+        full=self.page(seq=1)
+        self.assertTrue(full["full_source"])
+        self.assertEqual(full["items"][0]["value"],value)
+        self.assertEqual(full["items"][0]["revision"],preview["revision"])
+        self.assertEqual(full["examined"],1)
+        for options in (dict(seq=2),dict(seq=3),dict(seq=0),dict(seq=True),
+                        dict(seq=1,after=1),dict(seq=1,claim_key="policy")):
+            with self.assertRaises(ValueError):
+                self.page(**options)
+        self.assertEqual(self.query("SELECT * FROM legacy_extraction"),[])
+
+    def test_receipt_detects_changed_claim_and_raw_source(self):
+        self.g.observe("old","policy","synthetic")
+        migrate(self.path)
+        item=self.item(self.page()["items"][0],[claim("A")])
+        self.apply(item)
+        self.g.bootstrap()
+        ReviewQueue(self.g.ledger).decide("project",1,"accepted","operator","fixture")
+        self.assertEqual(self.apply(item)["unchanged"],[1])
+        self.assertTrue(audit(self.path)["ok"])
+        with closing(self.g.ledger._connect()) as db, db:
+            db.execute("UPDATE claim_version SET object=?", (json.dumps("B"),))
+        self.assertFalse(audit(self.path)["ok"])
+        with self.assertRaisesRegex(ValueError,"Inconsistent extraction receipt"):
+            self.apply(item)
+        with closing(self.g.ledger._connect()) as db, db:
+            db.execute("UPDATE claim_version SET object=?", (json.dumps("A"),))
+            db.execute("UPDATE evidence SET value='altered'")
+        self.assertFalse(audit(self.path)["ok"])
+        with self.assertRaisesRegex(ValueError,"Inconsistent extraction receipt"):
+            self.apply(item)
+
+    def test_receipt_survives_later_closed_interval(self):
+        self.trusted("old","policy","A")
+        migrate(self.path)
+        item=self.item(self.page()["items"][0],[claim("A",effective_from=A)])
+        self.apply(item)
+        supersede(self.path,"project","policy","next",expected_seq=1,value="B",
+                  reviewer="operator",reference="fixture",claim_update=claim("B",effective_from=B))
+        self.assertTrue(audit(self.path)["ok"])
+        self.assertEqual(self.apply(item)["unchanged"],[1])

@@ -47,22 +47,59 @@ def _source(db,project,seq,high):
         WHERE e.project=? AND e.seq=? AND e.seq<=?""",(project,seq,high)).fetchone()
 
 
-def page(path,project,*,after=0,limit=2,claim_key=None):
+def _page_item(row,decision,*,full=False):
+    seq,event,key,value,source,verified,review=row
+    item=dict(seq=seq,event=event,claim_key=key,value=value,source=source,
+              verified=bool(verified),review=review,
+              extraction=decision or ("rejected" if review=="rejected" else "unextracted"),
+              revision=_digest(row))
+    if not full and len(json.dumps(item,ensure_ascii=True).encode())>2800:
+        item.update(event=event[:64],claim_key=key[:64],value=value[:128],
+                    source=source[:64],truncated=True)
+        if len(json.dumps(item,ensure_ascii=True).encode())>2800:
+            item.update(event=event[:32],claim_key=key[:32],value=value[:64],source=source[:32])
+    return item
+
+
+def receipt_consistent(db,project,source,revision,decision,claim_digest):
+    """Check immutable raw representation, allowing later review and interval closure."""
+    # Reconstruct only the review states permitted at extraction time.
+    if not any(_digest((*source[:6],state))==revision for state in (None,"accepted")):
+        return False
+    rows=db.execute("""SELECT subject,predicate,qualifier,object,polarity,effective_from,
+        CASE WHEN superseded_by IS NULL THEN effective_until ELSE NULL END
+        FROM claim_version WHERE project=? AND evidence_seq=? ORDER BY id LIMIT 9""",
+        (project,source[0])).fetchall()
+    return len(rows)<=8 and (decision=="extracted")==bool(rows) and _digest(rows)==claim_digest
+
+
+def page(path,project,*,after=0,limit=2,claim_key=None,seq=None):
     """Page original legacy rows; receipt state is separate from review state.
 
     The caller persists next_after. Every page examines at most limit+1 rows;
     already extracted, note and rejected rows are reported, not rescanned away.
     """
     identifier(project)
-    if type(after) is not int or after<0 or type(limit) is not int or not 1<=limit<=MAX_PAGE:
+    if type(after) is not int or not 0<=after<=2**63-1 or type(limit) is not int or not 1<=limit<=MAX_PAGE:
         raise ValueError("Invalid legacy pagination")
     if claim_key is not None and (not isinstance(claim_key,str) or not claim_key.strip()
                                    or len(claim_key.encode())>4096):
         raise ValueError("Invalid claim key")
+    if seq is not None and (type(seq) is not int or not 1<=seq<=2**63-1
+                            or after!=0 or limit!=2 or claim_key is not None):
+        raise ValueError("Exact source requires a sequence and no page selectors")
     with closing(_connect(path,"ro")) as db:
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
         high=_high_water(db)
+        if seq is not None:
+            row=_source(db,project,seq,high)
+            if row is None:
+                raise ValueError("Unknown legacy evidence")
+            saved=db.execute("SELECT decision FROM legacy_extraction WHERE evidence_seq=?",(seq,)).fetchone()
+            return dict(project=project,legacy_high_water=high,claim_key=row[2],
+                        items=[_page_item(row,saved[0] if saved else None,full=True)],
+                        next_after=None,examined=1,trust="data_only",full_source=True)
         scope=" AND e.claim_key=?" if claim_key is not None else ""
         params=(project,after,high)+((claim_key,) if claim_key is not None else ())+(limit+1,)
         rows=db.execute("""SELECT e.seq,e.event_id,e.claim_key,e.value,e.source,e.verified,r.decision,
@@ -70,17 +107,7 @@ def page(path,project,*,after=0,limit=2,claim_key=None):
             LEFT JOIN legacy_extraction x ON x.evidence_seq=e.seq
             WHERE e.project=? AND e.seq>? AND e.seq<=?"""+scope+
             " ORDER BY e.seq LIMIT ?",params).fetchall()
-        items=[]
-        for seq,event,key,value,source,verified,review,decision in rows[:limit]:
-            revision=_digest((seq,event,key,value,source,verified,review))
-            state=decision or ("rejected" if review=="rejected" else "unextracted")
-            item=dict(seq=seq,event=event,claim_key=key,value=value,source=source,
-                      verified=bool(verified),review=review,extraction=state,revision=revision)
-            if len(json.dumps(item,ensure_ascii=True).encode())>2800:
-                item=dict(seq=seq,event=event[:64],claim_key=key[:64],value=value[:128],
-                          source=source[:64],verified=bool(verified),review=review,
-                          extraction=state,revision=revision,truncated=True)
-            items.append(item)
+        items=[_page_item(row[:-1],row[-1]) for row in rows[:limit]]
         return dict(project=project,legacy_high_water=high,claim_key=claim_key,items=items,
                     next_after=rows[limit-1][0] if len(rows)>limit else None,
                     examined=min(len(rows),limit),trust="data_only")
@@ -147,6 +174,8 @@ def apply(path,project,*,reviewer,reference,items):
             if old is not None:
                 if old!=payload:
                     raise ValueError("Conflicting extraction receipt")
+                if not receipt_consistent(db,project,row,revision,decision,digest):
+                    raise ValueError("Inconsistent extraction receipt")
                 unchanged.append(seq)
                 continue
             if _digest(row)!=revision or row[6]=="rejected":

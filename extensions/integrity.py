@@ -61,6 +61,12 @@ def audit(path):
                 WHERE e.seq IS NULL OR e.seq>v.legacy_high_water OR
                 (x.decision='extracted')!=EXISTS(SELECT 1 FROM claim_version c
                     WHERE c.evidence_seq=x.evidence_seq AND c.project=e.project)""").fetchone()[0]
+            from extensions.legacy_extraction import receipt_consistent
+            for row in db.execute("""SELECT e.seq,e.event_id,e.claim_key,e.value,e.source,e.verified,
+                e.project,x.revision,x.decision,x.claim_digest FROM legacy_extraction x
+                JOIN evidence e ON e.seq=x.evidence_seq"""):
+                if not receipt_consistent(db,row[6],row[:6],*row[7:]):
+                    claim_errors+=1
         return {"claim_errors":claim_errors,"projection_mismatch":mismatch,"integrity":integrity,"quota_consistent":actual==expected,
                 "fold_cursor_valid":valid_cursor,"invalid_projection_refs":invalid,
                 "pending_fold":latest-cursor[0] if valid_cursor else None,
