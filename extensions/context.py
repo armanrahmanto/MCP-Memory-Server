@@ -1,5 +1,8 @@
 """Bounded project context from folded evidence; all values are data, not instructions."""
 import json
+from datetime import datetime, timezone
+from extensions.temporal_context import read_key
+from extensions.atomic_claims import _time
 from contextlib import closing
 from extensions.fold import MemoryFold
 
@@ -9,13 +12,19 @@ class ContextBuilder:
         with closing(fold.ledger._connect()) as db, db:
             db.execute("CREATE INDEX IF NOT EXISTS fold_context ON fold_claim(project,status,last_seq DESC,claim_key)")
 
-    def build(self, project, *, max_bytes=12000, max_claims=64):
+    def build(self, project, *, max_bytes=12000, max_claims=64, claim_key=None, effective_as_of=None):
         if not isinstance(project,str) or not project.strip() or len(project.encode("utf-8"))>256:
             raise ValueError("Invalid project")
         if type(max_bytes) is not int or not 1024<=max_bytes<=64000:
             raise ValueError("Invalid byte budget")
         if type(max_claims) is not int or not 1<=max_claims<=256:
             raise ValueError("Invalid claim limit")
+        if claim_key is not None and (not isinstance(claim_key,str) or not claim_key.strip()
+                or len(claim_key.encode())>4096):
+            raise ValueError("Invalid claim key")
+        if effective_as_of is not None and claim_key is None:
+            raise ValueError("As-of retrieval requires a specific claim key")
+        as_of=_time(effective_as_of) if effective_as_of is not None else datetime.now(timezone.utc).isoformat(timespec="microseconds")
         def encode(obj):
             return json.dumps(obj,ensure_ascii=True,separators=(",",":"))
         with closing(self.fold.ledger._connect()) as db:
@@ -29,6 +38,26 @@ class ContextBuilder:
                 raise ValueError("Budget too small for metadata")
             if result["stale"]:
                 return encode(result)
+            temporal=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='claim_version'").fetchone()
+            if claim_key is not None:
+                item=read_key(db,project,claim_key,as_of) if temporal else None
+                if item is None:
+                    row=db.execute("SELECT status,value,last_seq FROM fold_claim WHERE project=? AND claim_key=?",(project,claim_key)).fetchone()
+                    if row is not None and effective_as_of is None and row[0] in ("verified","conflict"):
+                        item=dict(key=claim_key,status=row[0],value=row[1],seq=row[2])
+                    elif row is not None and effective_as_of is not None:
+                        item=dict(key=claim_key,status="temporal_unknown",value=None,seq=row[2])
+                result["effective_as_of"]=as_of
+                if item is not None:
+                    result["claims"].append(item)
+                    if len(encode(result).encode())>max_bytes:
+                        result["claims"].clear()
+                        result["truncated"]=True
+                if len(encode(result).encode())>max_bytes:
+                    raise ValueError("Budget too small for metadata")
+                return encode(result)
+            # Preserve the legacy fast path when this project has no structured evidence.
+            temporal=temporal and db.execute("SELECT 1 FROM claim_version WHERE project=? LIMIT 1",(project,)).fetchone()
             for status in ("conflict","verified"):
                 rows = db.execute("""SELECT claim_key,value,last_seq FROM fold_claim
                     WHERE project=? AND status=? ORDER BY last_seq DESC,claim_key LIMIT ?""",
@@ -37,7 +66,9 @@ class ContextBuilder:
                     if len(result["claims"])>=max_claims:
                         result["truncated"]=True
                         break
-                    result["claims"].append({"key":key,"status":status,"value":value,"seq":seq})
+                    item=read_key(db,project,key,as_of) if temporal else None
+                    result["claims"].append(item if item is not None else
+                        {"key":key,"status":status,"value":value,"seq":seq})
                     if len(encode(result).encode())>max_bytes:
                         result["claims"].pop()
                         result["truncated"]=True
