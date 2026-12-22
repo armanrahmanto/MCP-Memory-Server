@@ -60,11 +60,16 @@ class AtomicClaimsTests(unittest.TestCase):
     def test_capture_retry_rollback_and_note(self):
         self.assertTrue(self.add("one",claim(10)))
         self.assertFalse(self.add("one",claim(10)))
+        with self.assertRaisesRegex(ValueError,"Structured event identity collision"):
+            self.g.observe("one","setting","raw one")
+        with self.assertRaisesRegex(ValueError,"Structured event identity collision"):
+            self.g.observe("one","setting","raw one",claims=[])
         with self.assertRaises(ValueError):
             self.add("one",claim(11))
         with self.assertRaises(ValueError):
             self.add("invalid",claim(10,effective_until=A))
         self.add("note",claim("raw",predicate="unknown"))
+        self.assertFalse(self.g.observe("note","setting","raw note"))
         self.assertEqual(self.query("SELECT event_id,verified FROM evidence ORDER BY seq"),[("one",0),("note",0)])
         self.assertEqual(self.query("SELECT object FROM claim_version"),[("10",)])
         self.assertEqual(self.g.ledger.resolve("synthetic","setting")["status"],"unverified")
