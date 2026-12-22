@@ -123,3 +123,53 @@ binary may not understand temporal semantics; don't allow old agents to
 write during rollback, retain new evidence, block guardian credentials
 and use reviewed offline reconciliation/recovery. Do not replace a live
 database with an old snapshot that loses newer events.
+
+
+## Target-host follow-up (2026-12-22)
+
+MV6 PR #8 merged at `9550cf39016356df31d3f281525778f8ef3e8b45`, all four
+CI checks passed on `2f54fb48e0cb3a3b99462e617fe856219887c776` and merge
+tree matched. MCP-SSH isolated workspace synchronized successfully from
+MV0 to that revision; no production DB, service or credential access.
+The workspace Python 3.14.4 lacks the MCP SDK. Instead of installing any
+dependency, added optional `--skip-tool-schema` to the benchmark only;
+schema/RSS for full SDK are not measured in this follow-up. Each mode ran
+100 calls, 10k synthetic rows, same existing benchmark, same target-host
+sandbox, sequential processes. Baseline used preserved recovery source
+`4d5ad6a570cebaf7e35a3899c494e85da00f55d3` (runtime source reconciled
+into MV0, not the same Git commit). No changes to that branch's commit.
+Temporary benchmark edits were restored/deleted by exact hash and
+workspace switched back to clean current main. No real memory copied.
+
+| Mode | Observe p50 / p95 ms | Bootstrap p50 / p95 ms | Observe CPU ms/call | Bootstrap CPU ms/call | Peak RSS MiB (without SDK) |
+|---|---:|---:|---:|---:|---:|---:|
+| baseline | 1.176 / 1.476 | 9.597 / 60.117 | 1.201 | 9.639 | 25.58 |
+| raw | 1.508 / 2.071 | 3.534 / 53.055 | 1.538 | 3.586 | 30.33 |
+| typed | 1.914 / 2.555 | 9.611 / 59.777 | 1.954 | 9.350 | 30.60 |
+
+Raw write p95 overhead +40.3%;
+typed +73.1%. Absolute p95 increase
+0.595 /
+1.079 ms, respectively.
+Typed narrow retrieval p95 51.889 ms,
+CPU 2.948 ms/call and 352
+bytes. Fixed candidate p95 0.086 ms, four
+examined; hot 16 examined plus continuation and temporal_incomplete.
+Guardian cycle three calls p95 59.302 ms,
+CPU 8.213 ms and batch 539
+bytes. Raw/typed recall wall p95 similar to or better than recovery baseline;
+all showed large p50/p95 gaps, suggesting scheduling/IO variance in the
+shared sandbox, not an independently established cause. Process CPU is
+not host utilization. VPS sandbox results exclude full MCP SDK, real
+network, real workload or sustained service measurement.
+
+**Decision:** the proposed relative write-p95 gate remains not passed
+despite small absolute cost; no automatic relaxation or production
+cutover. Candidate selection, hot-key bound and SQLite-only memory
+headroom behave as expected. Recommend avoiding more architecture or
+large benchmarks solely to optimize sub-millisecond/millisecond
+absolute overhead. Obtain operator decision on whether to retain the
+relative target and optimize further, or explicitly accept measured
+overhead for a separately authorized controlled pilot with monitoring
+and rollback. Full live gates remain. Actual token billing and target
+full-service headroom not established by this run.
