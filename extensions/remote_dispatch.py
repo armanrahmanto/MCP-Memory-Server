@@ -14,6 +14,9 @@ TOOLS={
     "checkpoint_load":"load_checkpoint",
     "task_complete":"complete",
 }
+GUARDIAN_TOOLS={"memory_bootstrap":"bootstrap","knowledge_recall":"recall_knowledge",
+    "validation_batch":"validation_batch","propose_resolution":"propose_resolution",
+    "apply_resolution":"apply_resolution","memory_audit":"memory_audit"}
 SUPERVISOR_TOOLS={"task_enqueue":"enqueue","task_watchdog":"watchdog"}
 
 class RemoteDispatch:
@@ -37,13 +40,15 @@ class RemoteDispatch:
 
     def list_tools(self,token):
         principal=self.auth.authenticate(token)
+        if principal.role=="guardian":
+            return sorted(GUARDIAN_TOOLS)
         return sorted(TOOLS.keys() | (SUPERVISOR_TOOLS.keys() if principal.role=="supervisor" else set()))
 
     def call(self,token,tool,arguments):
         principal=self.auth.authenticate(token)
         if not isinstance(tool,str) or not isinstance(arguments,dict):
             raise ValueError("Invalid request")
-        method=TOOLS.get(tool)
+        method=(GUARDIAN_TOOLS if principal.role=="guardian" else TOOLS).get(tool)
         if method is None and principal.role=="supervisor":
             method=SUPERVISOR_TOOLS.get(tool)
         if method is None:

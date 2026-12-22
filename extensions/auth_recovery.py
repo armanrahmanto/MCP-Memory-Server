@@ -23,6 +23,8 @@ def restore_auth(snapshot_dir,destination):
         with closing(sqlite3.connect(stage)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             revoked=db.execute("UPDATE agent_credentials SET revoked=1 WHERE revoked=0").rowcount
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='guardian_credentials'").fetchone():
+                revoked+=db.execute("UPDATE guardian_credentials SET revoked=1 WHERE revoked=0").rowcount
         check(stage)
         with stage.open("rb") as stream:
             os.fsync(stream.fileno())

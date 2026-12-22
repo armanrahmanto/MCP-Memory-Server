@@ -12,13 +12,14 @@ class AuthRecoveryTests(unittest.TestCase):
             auth=AgentAuth(root/"auth.sqlite3")
             old=auth.issue("worker","project")
             supervisor=auth.issue("admin","project","supervisor")
+            guardian=auth.issue("guardian","project","guardian")
             snapshot(root/"auth.sqlite3",root/"backup")
             auth.revoke(old.split(".")[0])
             later=auth.issue("later","project")
             dest=root/"restored.sqlite3"
-            self.assertEqual(restore_auth(root/"backup",dest)["revoked"],2)
+            self.assertEqual(restore_auth(root/"backup",dest)["revoked"],3)
             restored=AgentAuth(dest)
-            for token in (old,supervisor,later):
+            for token in (old,supervisor,guardian,later):
                 with self.assertRaises(PermissionError):
                     restored.authenticate(token)
             fresh=restored.issue("worker","project")

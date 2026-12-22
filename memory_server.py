@@ -5,7 +5,12 @@ from mcp.server.fastmcp import FastMCP
 from extensions.gateway import Gateway, Principal
 
 def build_server(gateway: Gateway, *, remote=False):
-    mcp = FastMCP("MCP Memory Server",stateless_http=True,json_response=True) if remote else FastMCP("MCP Memory Server")
+    class ScopedMCP(FastMCP):
+        async def list_tools(self):
+            allowed=set(gateway.list_tools())
+            return [tool for tool in await super().list_tools() if tool.name in allowed]
+
+    mcp = ScopedMCP("MCP Memory Server",stateless_http=True,json_response=True) if remote else FastMCP("MCP Memory Server")
 
     @mcp.tool()
     def memory_bootstrap(max_bytes: int = 12000, max_claims: int = 64,
@@ -14,9 +19,9 @@ def build_server(gateway: Gateway, *, remote=False):
         return gateway.bootstrap(max_bytes,max_claims,claim_key=claim_key,effective_as_of=effective_as_of)
 
     @mcp.tool()
-    def memory_observe(event_id: str, claim_key: str, value: str) -> bool:
-        """Record an unverified observation, not a verified rule."""
-        return gateway.observe(event_id,claim_key,value)
+    def memory_observe(event_id: str, claim_key: str, value: str, claims: list[dict] | None = None) -> bool:
+        """Record pending observation. Optional claims: subject, predicate, object, polarity, qualifier, effective_from/until."""
+        return gateway.observe(event_id,claim_key,value,claims=claims)
 
     @mcp.tool()
     def knowledge_recall(query: str, max_bytes: int = 6000, limit: int = 12,
@@ -60,6 +65,27 @@ def build_server(gateway: Gateway, *, remote=False):
             """Inspect expired leases and quarantine exhausted tasks."""
             return gateway.watchdog()
 
+    if remote:
+        @mcp.tool()
+        def validation_batch(limit: int = 2, cursor: int = 0) -> dict:
+            """Guardian only: lease scoped pending observations and candidate IDs."""
+            return gateway.validation_batch(limit,cursor)
+
+        @mcp.tool()
+        def propose_resolution(batch_id: str, items: list[dict]) -> dict:
+            """Guardian only: record seq, revision, resolution and reference per item."""
+            return gateway.propose_resolution(batch_id,items)
+
+        @mcp.tool()
+        def apply_resolution(proposal_id: str) -> dict:
+            """Guardian only: apply safe review decisions; never verify facts."""
+            return gateway.apply_resolution(proposal_id)
+
+        @mcp.tool()
+        def memory_audit(cursor: int = 0, limit: int = 10) -> dict:
+            """Guardian only: read scoped review audit receipts."""
+            return gateway.memory_audit(cursor,limit)
+
     return mcp
 
 def main():
@@ -69,6 +95,8 @@ def main():
     if not path.is_absolute() or path.resolve().is_relative_to(root):
         raise ValueError("Use an absolute runtime database path outside the repository")
     principal = Principal(os.environ["MEMORY_AGENT"],os.environ["MEMORY_PROJECT"],os.environ["MEMORY_ROLE"])
+    if principal.role=="guardian":
+        raise PermissionError("Guardian requires authenticated remote credential")
     build_server(Gateway(path,principal)).run(transport="stdio")
 
 if __name__ == "__main__":

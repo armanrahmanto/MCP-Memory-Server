@@ -15,10 +15,11 @@ class Principal:
     agent: str
     project: str
     role: str
+    credential_id: str | None = None
 
 class Gateway:
     def __init__(self, path, principal: Principal, *, alternate_index=None):
-        if principal.role not in ("worker","supervisor"):
+        if principal.role not in ("worker","supervisor","guardian"):
             raise PermissionError("Unknown role")
         TaskQueue._validate(principal.agent,principal.project)
         self._identity = principal
@@ -27,7 +28,8 @@ class Gateway:
         self.context = ContextBuilder(self.fold)
         self.tasks = TaskQueue(path)
         self.checkpoints = Checkpoints(self.tasks)
-        self.tasks.register(principal.project,principal.agent)
+        if principal.role!="guardian":
+            self.tasks.register(principal.project,principal.agent)
         self.knowledge = CodingKnowledge(path)
         self._alternate_index = alternate_index
 
@@ -35,11 +37,32 @@ class Gateway:
         if self._identity.role != "supervisor":
             raise PermissionError("Supervisor required")
 
+    def _worker(self):
+        if self._identity.role=="guardian":
+            raise PermissionError("Guardian cannot capture facts or operate tasks")
+
+    def _guardian(self):
+        from extensions.guardian_review import GuardianReview
+        return GuardianReview(self.ledger,self._identity)
+
+    def validation_batch(self,limit=2,cursor=0):
+        return self._guardian().batch(limit,cursor)
+
+    def propose_resolution(self,batch_id,items):
+        return self._guardian().propose(batch_id,items)
+
+    def apply_resolution(self,proposal_id):
+        return self._guardian().apply(proposal_id)
+
+    def memory_audit(self,cursor=0,limit=10):
+        return self._guardian().audit(cursor,limit)
+
     def observe(self,event_id,claim_key,value,*,claims=None):
+        self._worker()
         if isinstance(event_id,str) and event_id.startswith(("review:","supersede:")):
             raise PermissionError("Reserved review event namespace")
         p=self._identity
-        return self.ledger.append(p.project,event_id,claim_key,value,"agent:"+p.agent,claims=claims)
+        return self.ledger.append(p.project,event_id,claim_key,value,"agent:"+p.agent,claims=claims,source_role=p.role)
 
     def bootstrap(self,max_bytes=12000,max_claims=64,*,claim_key=None,effective_as_of=None):
         self.fold.advance()
@@ -68,22 +91,27 @@ class Gateway:
         return self.tasks.enqueue(self._identity.project,task,payload,priority)
 
     def claim(self,seconds=300):
+        self._worker()
         p=self._identity
         return self.tasks.claim(p.project,p.agent,seconds)
 
     def heartbeat(self,task,fence,seconds=300):
+        self._worker()
         p=self._identity
         return self.tasks.heartbeat(p.project,p.agent,task,fence,seconds)
 
     def save_checkpoint(self,task,fence,event,state):
+        self._worker()
         p=self._identity
         return self.checkpoints.save(p.project,p.agent,task,fence,event,state)
 
     def load_checkpoint(self,task,fence):
+        self._worker()
         p=self._identity
         return self.checkpoints.load(p.project,p.agent,task,fence)
 
     def complete(self,task,fence,result):
+        self._worker()
         p=self._identity
         return self.tasks.complete(p.project,p.agent,task,fence,result)
 
