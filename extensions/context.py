@@ -49,7 +49,8 @@ class ContextBuilder:
                     claim["validation_state"]=("ledger_verified" if state[0]=="verified" else state[0]) if state else "legacy_unknown"
                 return item
             if claim_key is not None:
-                item=read_key(db,project,claim_key,as_of) if temporal else None
+                item=read_key(db,project,claim_key,as_of,
+                              include_interval=effective_as_of is not None) if temporal else None
                 if item is None:
                     row=db.execute("SELECT status,value,last_seq FROM fold_claim WHERE project=? AND claim_key=?",(project,claim_key)).fetchone()
                     if row is not None and effective_as_of is None and row[0] in ("verified","conflict"):

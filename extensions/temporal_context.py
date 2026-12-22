@@ -8,8 +8,12 @@ from extensions.atomic_claims import PREDICATES, _time
 MAX_EVENTS = 64
 
 
-def read_key(db, project, key, effective_as_of):
-    """Return None for entirely unstructured keys; fail closed on ambiguity."""
+def read_key(db, project, key, effective_as_of, *, include_interval=False):
+    """Return None for unstructured keys; fail closed on ambiguity.
+
+    Optional bounds describe the selected source assertion, not a merged
+    interval of truth across all evidence. The end is exclusive.
+    """
     as_of = _time(effective_as_of)
     if as_of is None:
         raise ValueError("Effective time required")
@@ -59,7 +63,7 @@ def read_key(db, project, key, effective_as_of):
                 continue
             group=groups.setdefault((subject,predicate,qualifier),{})
             # Identical assertions retain the highest evidence sequence.
-            group.setdefault((obj,polarity),seq)
+            group.setdefault((obj,polarity),(seq,start,end))
     if not structured:
         return None
     if unknown:
@@ -98,8 +102,11 @@ def read_key(db, project, key, effective_as_of):
             result["status"]="conflict"
             result["temporal"]=[]
             return result
-        for (obj,polarity),seq in values.items():
-            result["temporal"].append(dict(subject=subject,predicate=predicate,
-                qualifier=qualifier,object=json.loads(obj),polarity=bool(polarity),seq=seq))
+        for (obj,polarity),(seq,start,end) in values.items():
+            item=dict(subject=subject,predicate=predicate,qualifier=qualifier,
+                      object=json.loads(obj),polarity=bool(polarity),seq=seq)
+            if include_interval:
+                item.update(effective_from=start,effective_until=end)
+            result["temporal"].append(item)
     result["status"]="verified" if result["temporal"] else "no_current_claim"
     return result
