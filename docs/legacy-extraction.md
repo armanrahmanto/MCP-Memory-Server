@@ -24,7 +24,11 @@ for the development or acceptance run. The historical validator remains off.
    when grounded; never assign ingestion time as effective time. Unverified
    observations stay unverified even if accurately extracted. A truncated
    preview requires independent inspection of the full private source before
-   submitting a manifest. A prior supersession boundary requires the dated
+   submitting a manifest. Retrieve exactly one complete legacy row using
+   `python -m extensions.memory_admin --state /path/to/disposable-state legacy-page synthetic --seq 1`.
+   Use no other pagination selectors with `--seq`. It is read-only, checks the
+   project and original high-water, and returns the same revision as the preview.
+   The full private source may be large; do not publish its output. A prior supersession boundary requires the dated
    successor first and a closed older interval; unresolved history stays unknown.
 3. Write a private 0600 JSON manifest; synthetic example (replace revision with
    the exact digest returned by the page):
@@ -58,14 +62,20 @@ for the development or acceptance run. The historical validator remains off.
    `python -m extensions.memory_admin --state /path/to/disposable-state legacy-extract --manifest /path/to/private-manifest.json --confirm-reviewed`.
    Exact retries return unchanged; different receipts, stale source/review,
    rejected evidence, new post-high-water evidence or invalid intervals fail
-   the entire batch. No existing evidence or review is replaced.
+   the entire batch. Exact retry also verifies the stored claims and original source
+   digest; a later legitimate review or structured interval closure does not
+   invalidate the original receipt. No existing evidence or review is replaced.
 4. Review candidate conflicts using existing guardian operations or trusted
    offline review/supersession, not extraction. Never turn an AI summary into
    authoritative history. If a current fact becomes temporally unknown because
    one verified legacy version is still unstructured, leave that marker until
    evidence resolves it. A receipt marks representation work only; the existing
    ReviewQueue/pending_count still measures eligible observation-review debt.
-5. Verify the existing offline integrity audit and snapshot/recovery test before
+   Explicit history retrieval distinguishes extraction provenance in the
+   `representation` field for ledger-verified legacy evidence. Extraction time
+   is not original recording or effective time, and never upgrades validation.
+5. Verify the existing offline integrity audit (including original source and
+   claim digests) and snapshot/recovery test before
    considering any release. Keep counts and manifests private. Stop after the
    chosen budget; production migration, guardian scheduling and any real
    review of production data require separate approval.

@@ -125,7 +125,7 @@ class ContextBuilder:
         with closing(self.fold.ledger._connect()) as db:
             db.execute("BEGIN")
             schema={r[0] for r in db.execute("""SELECT name FROM sqlite_master
-                WHERE name IN ('claim_version','evidence_validity','regression_proof','coding_promotion')""")}
+                WHERE name IN ('claim_version','evidence_validity','regression_proof','coding_promotion','legacy_extraction')""")}
             # Keyset range on evidence_claim; even pending rows consume scan budget.
             bound=" AND seq<?" if before else ""
             params=(project,key,before) if before else (project,key)
@@ -147,6 +147,12 @@ class ContextBuilder:
                     item=dict(seq=seq,validation_state=validation,recorded_at=state[1] if state else None)
                     if receipt is not None:
                         item["receipt"]=receipt
+                    if verified and "legacy_extraction" in schema:
+                        extracted=db.execute("""SELECT decision,reviewer,reference,recorded
+                            FROM legacy_extraction WHERE evidence_seq=?""",(seq,)).fetchone()
+                        if extracted:
+                            item["representation"]=dict(kind="legacy_extraction",decision=extracted[0],
+                                reviewer=extracted[1],reference=extracted[2],recorded_at_unix=extracted[3])
                     if not verified:
                         # The system pointer is not a verified ledger fact.
                         item["ledger_verified"]=False
@@ -163,6 +169,8 @@ class ContextBuilder:
                                 json.dumps(item.get("temporal",[]),ensure_ascii=False))
                     if receipt is not None:
                         searchable+=" "+json.dumps(receipt,ensure_ascii=False)
+                    if "representation" in item:
+                        searchable+=" "+json.dumps(item["representation"],ensure_ascii=False)
                     if needle is None or needle in searchable.casefold() or item.get("content_omitted"):
                         result["items"].append(item)
                         if len(encode(result))>max_bytes:

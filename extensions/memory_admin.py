@@ -60,6 +60,7 @@ def main():
     legacy.add_argument("--after",type=int,default=0)
     legacy.add_argument("--limit",type=int,default=2)
     legacy.add_argument("--claim-key")
+    legacy.add_argument("--seq",type=int,help="Inspect one complete legacy source; no page selectors")
     a=p.parse_args()
     if a.action in ("legacy-page","legacy-extract") and a.state is None:
         p.error("Use an explicit disposable state directory for legacy extraction")
@@ -78,7 +79,7 @@ def main():
             result=ReviewQueue(EvidenceLedger(path)).pending(a.project,after=a.after,limit=a.limit)
         elif a.action=="legacy-page":
             from extensions.legacy_extraction import page
-            result=page(path,a.project,after=a.after,limit=a.limit,claim_key=a.claim_key)
+            result=page(path,a.project,after=a.after,limit=a.limit,claim_key=a.claim_key,seq=a.seq)
         else:
             result=dispatch(path,a.action,read_manifest(a.manifest))
     except (OSError,ValueError,TypeError,PermissionError) as exc:
