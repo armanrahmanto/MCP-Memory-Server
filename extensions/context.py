@@ -14,7 +14,7 @@ class ContextBuilder:
             db.execute("CREATE INDEX IF NOT EXISTS fold_context ON fold_claim(project,status,last_seq DESC,claim_key)")
 
     def build(self, project, *, max_bytes=12000, max_claims=64, claim_key=None, effective_as_of=None,
-              history_before=None, history_query=None):
+              history_before=None, history_query=None, claim_query=None, claim_before=None):
         if not isinstance(project,str) or not project.strip() or len(project.encode("utf-8"))>256:
             raise ValueError("Invalid project")
         if type(max_bytes) is not int or not 1024<=max_bytes<=64000:
@@ -24,6 +24,16 @@ class ContextBuilder:
         if claim_key is not None and (not isinstance(claim_key,str) or not claim_key.strip()
                 or len(claim_key.encode())>4096):
             raise ValueError("Invalid claim key")
+        if claim_query is not None or claim_before is not None:
+            if (not isinstance(claim_query,str) or not claim_query.strip()
+                    or len(claim_query.encode())>256):
+                raise ValueError("Discovery requires a nonempty claim query")
+            if claim_before is not None and (type(claim_before) is not int
+                    or not 0<=claim_before<=2**63-1):
+                raise ValueError("Invalid discovery cursor")
+            if any(x is not None for x in (claim_key,effective_as_of,history_before,history_query)):
+                raise ValueError("Discovery cannot be combined with exact-key or history retrieval")
+            return self._discover(project,claim_query,claim_before,max_bytes,max_claims)
         if history_before is not None:
             if claim_key is None or effective_as_of is not None:
                 raise ValueError("History requires a claim key and no as-of time")
@@ -106,6 +116,57 @@ class ContextBuilder:
                     else:
                         result["claims"].append(item)
                         size+=added
+            return encode(result)
+
+    def _discover(self, project, query, before, max_bytes, max_claims):
+        """Discover ledger-backed keys, not factual values or temporal decisions."""
+        def encode(obj):
+            return json.dumps(obj,ensure_ascii=True,separators=(",",":"))
+        scan_limit=32
+        result=dict(project=project,trust="data_only",mode="claim_discovery",
+                    cursor=0,stale=False,items=[],next_before=2**63-1,
+                    examined=scan_limit,truncated=False)
+        with closing(self.fold.ledger._connect()) as db:
+            db.execute("BEGIN")
+            result["cursor"]=db.execute("SELECT seq FROM fold_cursor WHERE singleton=1").fetchone()[0]
+            latest=db.execute("SELECT COALESCE(MAX(seq),0) FROM evidence WHERE project=?",(project,)).fetchone()[0]
+            if len(encode(result))>max_bytes:
+                raise ValueError("Budget too small for discovery metadata")
+            if latest>result["cursor"]:
+                result.update(stale=True,next_before=None,examined=0)
+                return encode(result)
+            # Two bounded ranges on fold_context; pending-only keys never enter
+            # the result or its numeric continuation cursor.
+            bound=" AND last_seq<?" if before else ""
+            rows=[]
+            for status in ("verified","conflict"):
+                params=(project,status,before) if before else (project,status)
+                rows.extend(db.execute("SELECT claim_key,last_seq FROM fold_claim WHERE project=? AND status=?"
+                    +bound+" ORDER BY last_seq DESC,claim_key LIMIT ?",(*params,scan_limit+1)).fetchall())
+            rows.sort(key=lambda row: row[1],reverse=True)
+            examined=0
+            last=None
+            needle=query.casefold()
+            for key,seq in rows[:scan_limit]:
+                if len(result["items"])>=min(max_claims,16):
+                    break
+                if needle in key.casefold():
+                    item=dict(key=key,seq=seq)
+                    result["items"].append(item)
+                    if len(encode(result))>max_bytes:
+                        result["items"].pop()
+                        if result["items"]:
+                            break
+                        # Explicit omission avoids a stalled cursor. Retry with a
+                        # larger byte budget to recover the full key.
+                        result["items"].append(dict(seq=seq,content_omitted=True))
+                        result["truncated"]=True
+                        if len(encode(result))>max_bytes:
+                            raise ValueError("Budget too small for discovery item metadata")
+                examined+=1
+                last=seq
+            result["examined"]=examined
+            result["next_before"]=last if examined<len(rows) else None
             return encode(result)
 
     def _history(self, project, key, before, query, max_bytes, max_claims):
