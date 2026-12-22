@@ -68,6 +68,12 @@ class RemoteHTTPTests(unittest.TestCase):
                         if raw is None: raw=history["result"]["content"][0]["text"]
                         self.assertEqual(json.loads(raw)["mode"],"history")
                         self.assertEqual(json.loads(raw)["items"],[])
+                        discovery=await rpc(tokens[0],"tools/call",{"name":"memory_bootstrap",
+                            "arguments":{"claim_query":"missing","claim_before":0}})
+                        self.assertFalse(discovery["result"].get("isError"),discovery)
+                        raw=discovery["result"].get("structuredContent",{}).get("result")
+                        if raw is None: raw=discovery["result"]["content"][0]["text"]
+                        self.assertEqual(json.loads(raw)["mode"],"claim_discovery")
                         for token,count in ((tokens[0],8),(guardian,6),(tokens[1],8)):
                             listed=await rpc(token,"tools/list")
                             names={x["name"] for x in listed["result"]["tools"]}

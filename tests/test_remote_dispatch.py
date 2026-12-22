@@ -70,3 +70,8 @@ class RemoteDispatchTests(unittest.TestCase):
         self.assertEqual(json.loads(self.remote.call(self.other,"memory_bootstrap",history))["items"],[])
         with self.assertRaises(TypeError):
             self.remote.call(self.other,"memory_bootstrap",dict(history,project="origin"))
+        discovery=dict(claim_query="POL",claim_before=0)
+        self.assertEqual([x["key"] for x in json.loads(self.remote.call(
+            self.worker,"memory_bootstrap",discovery))["items"]],["policy"])
+        self.assertEqual(json.loads(self.remote.call(
+            self.other,"memory_bootstrap",discovery))["items"],[])

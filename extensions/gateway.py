@@ -65,11 +65,12 @@ class Gateway:
         return self.ledger.append(p.project,event_id,claim_key,value,"agent:"+p.agent,claims=claims,source_role=p.role)
 
     def bootstrap(self,max_bytes=12000,max_claims=64,*,claim_key=None,effective_as_of=None,
-                  history_before=None,history_query=None):
+                  history_before=None,history_query=None,claim_query=None,claim_before=None):
         if history_before is None and history_query is None:
             self.fold.advance()
         return self.context.build(self._identity.project,max_bytes=max_bytes,max_claims=max_claims,
-            claim_key=claim_key,effective_as_of=effective_as_of,history_before=history_before,history_query=history_query)
+            claim_key=claim_key,effective_as_of=effective_as_of,history_before=history_before,history_query=history_query,
+            claim_query=claim_query,claim_before=claim_before)
 
     def recall_knowledge(self,query,max_bytes=6000,limit=12,language=None,domain=None):
         # Always validate scope and limits through the authoritative engine first.
