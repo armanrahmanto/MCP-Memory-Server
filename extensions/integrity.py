@@ -54,6 +54,13 @@ def audit(path):
                     n.subject!=c.subject OR n.predicate!=c.predicate OR n.qualifier!=c.qualifier OR
                     c.effective_until IS NULL OR n.effective_from IS NULL OR
                     c.effective_until!=n.effective_from))""").fetchone()[0]
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='legacy_extraction'").fetchone():
+            claim_errors+=db.execute("""SELECT COUNT(*) FROM legacy_extraction x
+                LEFT JOIN evidence e ON e.seq=x.evidence_seq
+                CROSS JOIN validity_migration v
+                WHERE e.seq IS NULL OR e.seq>v.legacy_high_water OR
+                (x.decision='extracted')!=EXISTS(SELECT 1 FROM claim_version c
+                    WHERE c.evidence_seq=x.evidence_seq AND c.project=e.project)""").fetchone()[0]
         return {"claim_errors":claim_errors,"projection_mismatch":mismatch,"integrity":integrity,"quota_consistent":actual==expected,
                 "fold_cursor_valid":valid_cursor,"invalid_projection_refs":invalid,
                 "pending_fold":latest-cursor[0] if valid_cursor else None,
