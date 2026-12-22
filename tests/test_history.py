@@ -7,6 +7,13 @@ from extensions.gateway import Gateway, Principal
 from extensions.memory_validity import migrate
 from extensions.project_versions import supersede
 from extensions.review_queue import ReviewQueue
+from extensions.project_ingest import import_reviewed
+from extensions.learning import RegressionLearning
+from extensions.learning_pipeline import LearningPipeline
+from extensions.verification import EvidenceVerifier,canonical
+import hashlib
+import hmac
+import secrets
 
 
 class HistoryTests(unittest.TestCase):
@@ -37,6 +44,8 @@ class HistoryTests(unittest.TestCase):
         first=self.history(max_claims=1)
         self.assertEqual(first["items"][0]["temporal"][0]["object"],"B")
         self.assertEqual(first["items"][0]["validation_state"],"ledger_verified")
+        self.assertEqual(first["items"][0]["receipt"],dict(kind="supersession",
+            previous_verified_seq=2,reviewer="operator",reference="fixture"))
         second=self.history(history_before=first["next_before"])
         old=second["items"][0]
         self.assertEqual(old["temporal"][0]["object"],"A")
@@ -103,3 +112,61 @@ class HistoryTests(unittest.TestCase):
         second=self.history(history_before=first["next_before"])
         self.assertEqual([x["seq"] for x in first["items"]+second["items"]],list(range(20,0,-1)))
         self.assertIsNone(second["next_before"])
+
+    def test_review_and_regression_receipts(self):
+        migrate(self.path)
+        import_reviewed(self.path,dict(project="synthetic",event="reviewed",claim_key="policy",
+            value="old decision",reviewer="operator",reference="why:synthetic fixture"))
+        proof=RegressionLearning(self.g.ledger).promote("synthetic","policy","guard bounds",
+            revision="a"*40,test_id="synthetic-test",artifact_digest="b"*64,before="fail",after="pass")
+        records=self.history()["items"]
+        self.assertEqual(records[0]["receipt"],dict(kind="regression_proof",proof_id=proof["proof_id"],
+            revision="a"*40,test_id="synthetic-test",artifact_digest="b"*64,
+            before_outcome="fail",after_outcome="pass"))
+        self.assertEqual(records[1]["receipt"],dict(kind="reviewed_import",reviewer="operator",
+            reference="why:synthetic fixture"))
+        self.assertEqual(len(self.history(history_query="synthetic-test")["items"]),1)
+        self.assertNotIn("receipt",json.loads(self.g.bootstrap())["claims"][0])
+        with closing(self.g.ledger._connect()) as db, db:
+            db.execute("UPDATE regression_proof SET rule='different' WHERE project='synthetic'")
+        self.assertNotIn("receipt",self.history()["items"][0])
+
+    def test_invalid_and_cross_key_supersession_reference(self):
+        self.add("old","other",key="other")
+        self.g.ledger.append("synthetic","supersede:fake","policy","fake",
+                             "supersede:1:operator:fixture",verified=True)
+        self.g.ledger.append("synthetic","review:fake","policy","fake",
+                             "agent:worker",verified=False)
+        self.assertEqual(len(self.history()["items"]),1)
+        self.assertNotIn("receipt",self.history()["items"][0])
+
+    def test_reviewed_promotion_is_historical_not_verified(self):
+        migrate(self.path)
+        key=secrets.token_bytes(32)
+        pipeline=LearningPipeline(self.g.knowledge,EvidenceVerifier(key,["synthetic"]))
+        before=dict(project="synthetic",claim_key="bounds",test_id="array-test",
+                    revision="a"*40,suite_digest="b"*64,artifact_digest="c"*64,outcome="fail")
+        after=dict(before,revision="d"*40,artifact_digest="e"*64,outcome="pass")
+        sign=lambda r:hmac.new(key,canonical(r),hashlib.sha256).hexdigest()
+        proof=pipeline.ingest(before,sign(before),after,sign(after),
+                             summary="Guard synthetic array bounds",reviewer="operator")["proof"]
+        pointer="promotion:"+proof
+        record=self.history(claim_key=pointer)["items"][0]
+        self.assertFalse(record["ledger_verified"])
+        self.assertEqual(record["receipt"]["before"]["outcome"],"fail")
+        self.assertEqual(record["receipt"]["before"]["revision"],"a"*40)
+        self.assertEqual(record["receipt"]["after"]["outcome"],"pass")
+        self.assertEqual(record["receipt"]["after"]["revision"],"d"*40)
+        self.assertNotIn(sign(before),json.dumps(record))
+        self.assertNotIn("value",record)
+        self.assertEqual(self.history(claim_key=pointer,history_query="array-test")["items"],[record])
+        self.g.knowledge.revoke("project/synthetic","bounds")
+        self.assertEqual(self.history(claim_key=pointer)["items"],[record])
+        self.assertEqual(json.loads(self.g.recall_knowledge("bounds"))["items"],[])
+        peer=Gateway(self.path,Principal("worker","peer","worker"))
+        self.assertEqual(json.loads(peer.bootstrap(claim_key=pointer,history_before=0))["items"],[])
+        self.g.observe("promotion:fake",pointer,"proof:"+proof)
+        self.assertEqual(self.history(claim_key=pointer)["items"],[record])
+        with closing(self.g.ledger._connect()) as db, db:
+            db.execute("UPDATE coding_promotion SET project='peer' WHERE proof=?",(proof,))
+        self.assertEqual(self.history(claim_key=pointer)["items"],[])

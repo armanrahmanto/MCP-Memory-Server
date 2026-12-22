@@ -5,6 +5,7 @@ from extensions.temporal_context import read_key
 from extensions.atomic_claims import _time
 from contextlib import closing
 from extensions.fold import MemoryFold
+from extensions.history_provenance import ledger_receipt, promotion_receipt
 
 class ContextBuilder:
     def __init__(self, fold: MemoryFold):
@@ -108,7 +109,7 @@ class ContextBuilder:
             return encode(result)
 
     def _history(self, project, key, before, query, max_bytes, max_claims):
-        """Page ledger-verified evidence, not resolved facts or a review queue."""
+        """Page verified evidence and reviewed system receipts, not resolved facts."""
         def encode(obj):
             return json.dumps(obj,ensure_ascii=True,separators=(",",":"))
         scan_limit=32
@@ -124,16 +125,18 @@ class ContextBuilder:
         with closing(self.fold.ledger._connect()) as db:
             db.execute("BEGIN")
             schema={r[0] for r in db.execute("""SELECT name FROM sqlite_master
-                WHERE name IN ('claim_version','evidence_validity')""")}
+                WHERE name IN ('claim_version','evidence_validity','regression_proof','coding_promotion')""")}
             # Keyset range on evidence_claim; even pending rows consume scan budget.
             bound=" AND seq<?" if before else ""
             params=(project,key,before) if before else (project,key)
-            rows=db.execute("SELECT seq,verified,value FROM evidence WHERE project=? AND claim_key=?"
+            rows=db.execute("SELECT seq,verified,value,event_id,source FROM evidence WHERE project=? AND claim_key=?"
                             +bound+" ORDER BY seq DESC LIMIT ?",(*params,scan_limit+1)).fetchall()
-            for seq,verified,value in rows[:scan_limit]:
+            for seq,verified,value,event,source in rows[:scan_limit]:
                 if len(result["items"])>=page_limit:
                     break
-                if verified:
+                receipt=(ledger_receipt(db,schema,project,key,seq,event,source,value) if verified
+                         else promotion_receipt(db,schema,project,key,event,source,value))
+                if verified or receipt is not None:
                     claims=db.execute("""SELECT subject,predicate,qualifier,object,polarity,
                         effective_from,effective_until FROM claim_version
                         WHERE project=? AND evidence_seq=? ORDER BY id LIMIT 9""",
@@ -142,7 +145,12 @@ class ContextBuilder:
                         WHERE project=? AND seq=?""",(project,seq)).fetchone() if "evidence_validity" in schema else None
                     validation=("ledger_verified" if state[0]=="verified" else state[0]) if state else "legacy_unknown"
                     item=dict(seq=seq,validation_state=validation,recorded_at=state[1] if state else None)
-                    if len(claims)>8:
+                    if receipt is not None:
+                        item["receipt"]=receipt
+                    if not verified:
+                        # The system pointer is not a verified ledger fact.
+                        item["ledger_verified"]=False
+                    elif len(claims)>8:
                         # Do not substitute raw narrative for an incomplete typed event.
                         item["content_omitted"]=True
                     elif claims:
@@ -151,7 +159,10 @@ class ContextBuilder:
                             for s,p,q,o,sign,start,end in claims]
                     else:
                         item["value"]=value
-                    searchable=value if not claims else json.dumps(item.get("temporal",[]),ensure_ascii=False)
+                    searchable=(value if verified and not claims else
+                                json.dumps(item.get("temporal",[]),ensure_ascii=False))
+                    if receipt is not None:
+                        searchable+=" "+json.dumps(receipt,ensure_ascii=False)
                     if needle is None or needle in searchable.casefold() or item.get("content_omitted"):
                         result["items"].append(item)
                         if len(encode(result))>max_bytes:
@@ -161,6 +172,8 @@ class ContextBuilder:
                             # An oversized event must not stall pagination.
                             item=dict(seq=seq,validation_state=validation,recorded_at=item["recorded_at"],
                                       content_omitted=True)
+                            if not verified:
+                                item["ledger_verified"]=False
                             result["items"].append(item)
                             if len(encode(result))>max_bytes:
                                 raise ValueError("Budget too small for history item metadata")
