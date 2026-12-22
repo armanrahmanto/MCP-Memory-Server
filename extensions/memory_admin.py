@@ -32,6 +32,9 @@ def dispatch(path,action,record):
         return supersede(path,**record)
     if action=="knowledge-supersede":
         return KnowledgeVersions(CodingKnowledge(path)).supersede(**record)
+    if action=="legacy-extract":
+        from extensions.legacy_extraction import apply
+        return apply(path,**record)
     if action=="guardian-rollback":
         from extensions.guardian_review import rollback
         return rollback(EvidenceLedger(path),**record)
@@ -42,9 +45,9 @@ def dispatch(path,action,record):
 def main():
     os.umask(0o077)
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--state",type=Path,default=Path("/var/lib/mcp-memory"))
+    p.add_argument("--state",type=Path)
     sub=p.add_subparsers(dest="action",required=True)
-    for action in ("import","project-supersede","knowledge-supersede","review","guardian-rollback"):
+    for action in ("import","project-supersede","knowledge-supersede","review","guardian-rollback","legacy-extract"):
         s=sub.add_parser(action)
         s.add_argument("--manifest",type=Path,required=True)
         s.add_argument("--confirm-reviewed",action="store_true",required=True)
@@ -52,11 +55,18 @@ def main():
     s.add_argument("project")
     s.add_argument("--after",type=int,default=0)
     s.add_argument("--limit",type=int,default=50)
+    legacy=sub.add_parser("legacy-page")
+    legacy.add_argument("project")
+    legacy.add_argument("--after",type=int,default=0)
+    legacy.add_argument("--limit",type=int,default=2)
+    legacy.add_argument("--claim-key")
     a=p.parse_args()
+    if a.action in ("legacy-page","legacy-extract") and a.state is None:
+        p.error("Use an explicit disposable state directory for legacy extraction")
     if os.geteuid()==0:
         p.error("Run as the service user, not root")
     try:
-        state=a.state.resolve(strict=True)
+        state=(a.state or Path("/var/lib/mcp-memory")).resolve(strict=True)
         st=state.stat()
         if not state.is_dir() or st.st_uid!=os.geteuid() or st.st_mode & 0o077:
             raise PermissionError("Private service-owned state directory required")
@@ -66,6 +76,9 @@ def main():
             raise PermissionError("Private service-owned database required")
         if a.action=="pending":
             result=ReviewQueue(EvidenceLedger(path)).pending(a.project,after=a.after,limit=a.limit)
+        elif a.action=="legacy-page":
+            from extensions.legacy_extraction import page
+            result=page(path,a.project,after=a.after,limit=a.limit,claim_key=a.claim_key)
         else:
             result=dispatch(path,a.action,read_manifest(a.manifest))
     except (OSError,ValueError,TypeError,PermissionError) as exc:

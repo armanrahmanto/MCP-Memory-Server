@@ -43,11 +43,13 @@ class GuardianTests(unittest.TestCase):
 
     def test_upgrade_v2_and_require_migration(self):
         with closing(self.ledger._connect()) as db, db:
+            db.execute("DROP TABLE legacy_extraction")
+            db.execute("DROP INDEX evidence_project_seq")
             db.execute("DROP TABLE guardian_batch")
             db.execute("UPDATE validity_migration SET version=2")
         with self.assertRaisesRegex(PermissionError,"migration"):
             self.call("validation_batch")
-        self.assertEqual(migrate(self.path)["version"],3)
+        self.assertEqual(migrate(self.path)["version"],4)
         self.assertEqual(self.call("validation_batch")["items"],[])
 
     def test_permissions_scope_and_self_review(self):

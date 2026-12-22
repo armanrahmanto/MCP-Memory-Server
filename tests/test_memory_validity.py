@@ -35,7 +35,7 @@ class MemoryValidityTests(unittest.TestCase):
         snapshot(self.path, self.root / "before")
         clone = self.root / "clone.sqlite3"
         result = prepare(self.root / "before", clone)
-        self.assertEqual(result["migration"], dict(version=3, legacy_high_water=4, created=True))
+        self.assertEqual(result["migration"], dict(version=4, legacy_high_water=4, created=True))
         self.assertEqual(self.query(self.path, "SELECT * FROM evidence"), self.query(clone, "SELECT * FROM evidence"))
         self.assertEqual(self.query(self.path, "SELECT * FROM observation_review"), self.query(clone, "SELECT * FROM observation_review"))
         self.assertEqual(self.query(clone, "SELECT seq,verified,recorded_at,validation_state FROM evidence_validity ORDER BY seq"),
@@ -56,7 +56,7 @@ class MemoryValidityTests(unittest.TestCase):
         g = Gateway(clone, Principal("agent1", "synthetic", "worker"))
         self.assertTrue(g.observe("new", "policy", "B"))
         self.assertFalse(g.observe("new", "policy", "B"))
-        self.assertEqual(migrate(clone), dict(version=3, legacy_high_water=1, created=False))
+        self.assertEqual(migrate(clone), dict(version=4, legacy_high_water=1, created=False))
         self.assertEqual(pending_count(clone), 2)
         rows = self.query(clone, "SELECT seq,recorded_at,source_mode,source_role,run_id,validation_state FROM evidence_validity ORDER BY seq")
         self.assertEqual(rows[0], (1,None,None,None,None,"legacy_unknown"))
