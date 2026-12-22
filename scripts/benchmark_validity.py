@@ -13,7 +13,6 @@ from contextlib import closing
 from pathlib import Path
 
 from extensions.gateway import Gateway, Principal
-from memory_server import build_server
 
 
 def measure(fn,count):
@@ -39,7 +38,7 @@ def assertion(subject,value):
                 effective_from="2026-01-01T00:00:00Z")
 
 
-def run(n,mode,repeats):
+def run(n,mode,repeats,skip_schema=False):
     with tempfile.TemporaryDirectory() as directory:
         path=Path(directory)/"synthetic.sqlite3"
         g=Gateway(path,Principal("worker","bench","worker"))
@@ -70,13 +69,17 @@ def run(n,mode,repeats):
         recall,response=measure(lambda _:g.bootstrap(),repeats)
         context=json.loads(response)
         assert not context["stale"] and len(response.encode())<=12000
-        tools=asyncio.run(build_server(g).list_tools())
-        schema=json.dumps([t.model_dump(mode="json",exclude_none=True) for t in tools],
-                          separators=(",",":"),ensure_ascii=True)
+        tools=None
+        schema=None
+        if not skip_schema:
+            from memory_server import build_server
+            tools=asyncio.run(build_server(g).list_tools())
+            schema=json.dumps([t.model_dump(mode="json",exclude_none=True) for t in tools],
+                              separators=(",",":"),ensure_ascii=True)
         out=dict(n=n,mode=mode,repeats=repeats,ingest=ingest,recall=recall,
                  response_bytes=len(response.encode()),claims_returned=len(context["claims"]),
-                 response_truncated=context["truncated"],tool_count=len(tools),
-                 tool_schema_bytes=len(schema.encode()),idle_rss_mib=idle,
+                 response_truncated=context["truncated"],tool_count=len(tools) if tools is not None else None,
+                 tool_schema_bytes=len(schema.encode()) if schema is not None else None,idle_rss_mib=idle,
                  peak_rss_mib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024)
         with closing(g.ledger._connect()) as db:
             db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -131,7 +134,8 @@ if __name__=="__main__":
     p.add_argument("--mode",choices=("baseline","raw","typed"),required=True)
     p.add_argument("--rows",type=int,choices=(1000,10000,100000),required=True)
     p.add_argument("--repeats",type=int,default=30)
+    p.add_argument('--skip-tool-schema',action='store_true',help='SQLite-only benchmark without MCP SDK')
     a=p.parse_args()
     if not 10<=a.repeats<=100:
         p.error("repeats must be 10..100")
-    print(json.dumps(run(a.rows,a.mode,a.repeats),sort_keys=True))
+    print(json.dumps(run(a.rows,a.mode,a.repeats,a.skip_tool_schema),sort_keys=True))
