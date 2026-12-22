@@ -24,7 +24,8 @@ class RequestGateway:
     def list_tools(self):
         return self.dispatch.list_tools(credential.get())
 
-    def bootstrap(self,max_bytes=12000,max_claims=64,*,claim_key=None,effective_as_of=None):
+    def bootstrap(self,max_bytes=12000,max_claims=64,*,claim_key=None,effective_as_of=None,
+                  history_before=None,history_query=None):
         return self.call("memory_bootstrap",locals())
     def observe(self,event_id,claim_key,value,claims=None):
         return self.call("memory_observe",locals())
