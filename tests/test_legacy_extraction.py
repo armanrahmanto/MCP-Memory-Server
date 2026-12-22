@@ -70,6 +70,10 @@ class LegacyExtractionTests(unittest.TestCase):
         item=self.item(row,[claim("A",polarity=False)])
         self.assertEqual(self.apply(item)["created"],[1])
         self.assertEqual(self.apply(item)["unchanged"],[1])
+        self.assertFalse(self.g.observe("old","policy","tidak lagi pakai A"))
+        self.assertFalse(self.g.observe("old","policy","tidak lagi pakai A",claims=[]))
+        with self.assertRaisesRegex(ValueError,"Structured event identity collision"):
+            self.g.observe("old","policy","tidak lagi pakai A",claims=item["claims"])
         self.assertEqual(self.query("SELECT * FROM evidence"),before)
         self.assertEqual(self.query("SELECT polarity,effective_from,effective_until FROM claim_version"),[(0,None,None)])
         self.assertEqual(self.query("SELECT * FROM evidence_metadata"),[])
@@ -110,6 +114,7 @@ class LegacyExtractionTests(unittest.TestCase):
         for when,expected in ((A,"A"),(B,"B")):
             result=json.loads(self.g.bootstrap(claim_key="policy",effective_as_of=when))
             self.assertEqual(result["claims"][0]["temporal"][0]["object"],expected)
+            self.assertEqual(result["claims"][0]["temporal"][0]["validation_state"],"legacy_unknown")
         self.assertTrue(audit(self.path)["ok"])
 
     def test_unknown_time_and_bilingual_note_never_guessed(self):

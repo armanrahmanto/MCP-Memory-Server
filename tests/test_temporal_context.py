@@ -39,6 +39,8 @@ class TemporalContextTests(unittest.TestCase):
                   reviewer="operator",reference="synthetic proof",claim_update=assertion("B",B))
         self.assertEqual(self.query(A)["temporal"][0]["object"],"A")
         self.assertEqual(self.query(B)["temporal"][0]["object"],"B")
+        self.assertEqual(self.query(A)["temporal"][0]["validation_state"],"ledger_verified")
+        self.assertEqual(self.query(B)["temporal"][0]["validation_state"],"ledger_verified")
         current=json.loads(self.g.bootstrap())["claims"][0]
         self.assertEqual(current["temporal"][0]["object"],"B")
         self.assertIsNone(current["value"])
@@ -64,7 +66,9 @@ class TemporalContextTests(unittest.TestCase):
 
     def test_legacy_unknown_and_scope(self):
         self.verified("legacy","legacy raw text")
-        self.assertEqual(json.loads(self.g.bootstrap())["claims"][0]["value"],"legacy raw text")
+        raw=json.loads(self.g.bootstrap())["claims"][0]
+        self.assertEqual(raw["value"],"legacy raw text")
+        self.assertEqual(raw["validation_state"],"ledger_verified")
         self.assertEqual(self.query()["status"],"temporal_unknown")
         self.verified("new","A",[assertion("A",None)])
         self.assertEqual(self.query()["status"],"temporal_unknown")

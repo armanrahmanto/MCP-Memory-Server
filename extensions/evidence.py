@@ -72,14 +72,25 @@ class EvidenceLedger:
                     if legacy[0]!=value:
                         raise ValueError("Event identity collision")
                     return False
-            old = db.execute("SELECT claim_key,value,source,verified FROM evidence WHERE project=? AND event_id=?", fields[:2]).fetchone()
+            old = db.execute("SELECT seq,claim_key,value,source,verified FROM evidence WHERE project=? AND event_id=?", fields[:2]).fetchone()
             payload = (*fields[2:],int(verified))
             if old is not None:
-                if old != payload:
+                if old[1:] != payload:
                     raise ValueError("Event identity collision")
-                if claims is not None:
-                    seq=db.execute("SELECT seq FROM evidence WHERE project=? AND event_id=?",fields[:2]).fetchone()[0]
-                    record(db,project,seq,rows,retry=True)
+                # Extraction receipts describe later representation, not the
+                # original event payload. Compare only original assertions.
+                seq=old[0]
+                tables={row[0] for row in db.execute("""SELECT name FROM sqlite_master
+                    WHERE type='table' AND name IN ('claim_version','legacy_extraction')""")}
+                extracted="legacy_extraction" in tables and db.execute(
+                    "SELECT 1 FROM legacy_extraction WHERE evidence_seq=?",(seq,)).fetchone()
+                replay_rows=rows if claims is not None else []
+                if extracted or "claim_version" not in tables:
+                    if replay_rows:
+                        raise ValueError("Structured event identity collision")
+                else:
+                    from extensions.atomic_claims import record
+                    record(db,project,seq,replay_rows,retry=True)
                 return False
             if not verified and source.startswith("agent:"):
                 if any(len(x.encode("utf-8"))>4096 for x in fields):

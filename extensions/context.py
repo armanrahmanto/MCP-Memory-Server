@@ -39,6 +39,15 @@ class ContextBuilder:
             if result["stale"]:
                 return encode(result)
             temporal=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='claim_version'").fetchone()
+            validity=db.execute("SELECT 1 FROM sqlite_master WHERE type='view' AND name='evidence_validity'").fetchone()
+            def annotate(item):
+                # A verified ledger flag is not independent semantic validation.
+                # Temporal entries have their own source sequence (not the latest key).
+                for claim in item.get("temporal",[]) or ([item] if item["status"]=="verified" else []):
+                    state=db.execute("SELECT validation_state FROM evidence_validity WHERE project=? AND seq=?",
+                                     (project,claim["seq"])).fetchone() if validity else None
+                    claim["validation_state"]=("ledger_verified" if state[0]=="verified" else state[0]) if state else "legacy_unknown"
+                return item
             if claim_key is not None:
                 item=read_key(db,project,claim_key,as_of) if temporal else None
                 if item is None:
@@ -49,7 +58,7 @@ class ContextBuilder:
                         item=dict(key=claim_key,status="temporal_unknown",value=None,seq=row[2])
                 result["effective_as_of"]=as_of
                 if item is not None:
-                    result["claims"].append(item)
+                    result["claims"].append(annotate(item))
                     if len(encode(result).encode())>max_bytes:
                         result["claims"].clear()
                         result["truncated"]=True
@@ -74,6 +83,7 @@ class ContextBuilder:
                     item=read_key(db,project,key,as_of) if temporal else None
                     if item is None:
                         item={"key":key,"status":status,"value":value,"seq":seq}
+                    annotate(item)
                     added=len(encode(item))+bool(result["claims"])
                     if size+added>max_bytes:
                         if not result["truncated"]:
