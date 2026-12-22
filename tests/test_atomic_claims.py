@@ -108,7 +108,8 @@ class AtomicClaimsTests(unittest.TestCase):
 
     def test_upgrade_v1_preserves_high_water(self):
         with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("DROP TABLE guardian_batch")
             db.execute("DROP TABLE claim_version")
             db.execute("UPDATE validity_migration SET version=1,legacy_high_water=9")
-        self.assertEqual(migrate(self.path),dict(version=2,legacy_high_water=9,created=True))
-        self.assertEqual(migrate(self.path),dict(version=2,legacy_high_water=9,created=False))
+        self.assertEqual(migrate(self.path),dict(version=3,legacy_high_water=9,created=True))
+        self.assertEqual(migrate(self.path),dict(version=3,legacy_high_water=9,created=False))

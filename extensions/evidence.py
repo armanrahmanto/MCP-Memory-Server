@@ -38,7 +38,7 @@ class EvidenceLedger:
     def _connect(self):
         return sqlite3.connect(self.path, timeout=10)
 
-    def append(self, project, event_id, claim_key, value, source, *, verified=False, claims=None):
+    def append(self, project, event_id, claim_key, value, source, *, verified=False, claims=None, source_role=None):
         fields = (project,event_id,claim_key,value,source)
         if any(not isinstance(x,str) or not x.strip() or len(x)>16384 for x in fields):
             raise ValueError("Invalid evidence field")
@@ -91,6 +91,9 @@ class EvidenceLedger:
                     if row and row[0]>=limit:
                         raise ValueError("Observation quota exhausted")
             cursor=db.execute("INSERT INTO evidence(project,event_id,claim_key,value,source,verified) VALUES(?,?,?,?,?,?)", (*fields,int(verified)))
+            if source_role is not None and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='evidence_metadata'").fetchone():
+                db.execute("UPDATE evidence_metadata SET source_role=? WHERE evidence_seq=?",
+                           (source_role,cursor.lastrowid))
             if claims is not None:
                 record(db,project,cursor.lastrowid,rows)
             return True

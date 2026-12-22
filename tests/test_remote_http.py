@@ -20,6 +20,11 @@ class RemoteHTTPTests(unittest.TestCase):
                     k.configure(project,"mq4","forex")
                     k.publish_reviewed("project/"+project,project,"regression","synthetic bounds guard","fixture")
                     tokens.append(auth.issue("worker",project))
+                from extensions.evidence import EvidenceLedger
+                from extensions.memory_validity import migrate
+                EvidenceLedger(root/"memory.sqlite3")
+                migrate(root/"memory.sqlite3")
+                guardian=auth.issue("guardian","origin","guardian")
                 app=create_app(root/"memory.sqlite3",root/"auth.sqlite3")
                 # Enter the underlying SDK application's lifespan explicitly.
                 async with app.app.router.lifespan_context(app.app):
@@ -56,6 +61,29 @@ class RemoteHTTPTests(unittest.TestCase):
                         raw=narrow["result"].get("structuredContent",{}).get("result")
                         if raw is None: raw=narrow["result"]["content"][0]["text"]
                         self.assertEqual(json.loads(raw)["claims"],[])
+                        for token,count in ((tokens[0],8),(guardian,6),(tokens[1],8)):
+                            listed=await rpc(token,"tools/list")
+                            names={x["name"] for x in listed["result"]["tools"]}
+                            self.assertEqual(len(names),count)
+                            self.assertEqual("validation_batch" in names,token==guardian)
+                        captured=await rpc(tokens[0],"tools/call",{"name":"memory_observe",
+                            "arguments":{"event_id":"synthetic","claim_key":"policy","value":"note"}})
+                        self.assertFalse(captured["result"].get("isError"),captured)
+                        leased=await rpc(guardian,"tools/call",{"name":"validation_batch","arguments":{}})
+                        self.assertFalse(leased["result"].get("isError"),leased)
+                        raw=leased["result"].get("structuredContent") or json.loads(leased["result"]["content"][0]["text"])
+                        self.assertEqual(len(raw["items"]),1)
+                        item=raw["items"][0]
+                        proposed=await rpc(guardian,"tools/call",{"name":"propose_resolution","arguments":{
+                            "batch_id":raw["batch_id"],"items":[{"seq":item["seq"],"revision":item["revision"],
+                                "resolution":"accept","reference":"synthetic review"}]}})
+                        self.assertFalse(proposed["result"].get("isError"),proposed)
+                        applied=await rpc(guardian,"tools/call",{"name":"apply_resolution","arguments":{"proposal_id":raw["batch_id"]}})
+                        self.assertFalse(applied["result"].get("isError"),applied)
+                        for token,name,args in ((guardian,"memory_observe",{"event_id":"no","claim_key":"no","value":"no"}),
+                            (tokens[0],"apply_resolution",{"proposal_id":raw["batch_id"]})):
+                            blocked=await rpc(token,"tools/call",{"name":name,"arguments":args})
+                            self.assertTrue("error" in blocked or blocked["result"].get("isError"))
                         denied=await rpc(tokens[0],"tools/call",{"name":"task_enqueue",
                             "arguments":{"task":"forbidden","payload":"fixture"}})
                         self.assertTrue("error" in denied or denied["result"].get("isError"))

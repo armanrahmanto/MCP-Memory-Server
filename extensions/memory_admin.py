@@ -32,6 +32,9 @@ def dispatch(path,action,record):
         return supersede(path,**record)
     if action=="knowledge-supersede":
         return KnowledgeVersions(CodingKnowledge(path)).supersede(**record)
+    if action=="guardian-rollback":
+        from extensions.guardian_review import rollback
+        return rollback(EvidenceLedger(path),**record)
     if action=="review":
         return ReviewQueue(EvidenceLedger(path)).decide(**record)
     raise ValueError("Unknown action")
@@ -41,7 +44,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--state",type=Path,default=Path("/var/lib/mcp-memory"))
     sub=p.add_subparsers(dest="action",required=True)
-    for action in ("import","project-supersede","knowledge-supersede","review"):
+    for action in ("import","project-supersede","knowledge-supersede","review","guardian-rollback"):
         s=sub.add_parser(action)
         s.add_argument("--manifest",type=Path,required=True)
         s.add_argument("--confirm-reviewed",action="store_true",required=True)

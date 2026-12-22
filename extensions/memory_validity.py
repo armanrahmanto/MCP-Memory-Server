@@ -10,7 +10,9 @@ from extensions.review_queue import install_review_schema
 from extensions.restore import restore_memory
 from extensions.atomic_claims import install as install_claims
 
-SCHEMA_VERSION = 2
+from extensions.guardian_review import install as install_guardian
+
+SCHEMA_VERSION = 3
 
 
 def migrate(path):
@@ -25,6 +27,8 @@ def migrate(path):
         if saved is not None:
             if saved[0] == 1:
                 install_claims(db)
+            if saved[0] in (1,2):
+                install_guardian(db)
                 db.execute("UPDATE validity_migration SET version=?",(SCHEMA_VERSION,))
                 return dict(version=SCHEMA_VERSION, legacy_high_water=saved[1], created=True)
             if saved[0] != SCHEMA_VERSION:
@@ -57,6 +61,7 @@ def migrate(path):
             LEFT JOIN evidence_metadata m ON m.evidence_seq=e.seq
             LEFT JOIN observation_review r ON r.seq=e.seq""")
         install_claims(db)
+        install_guardian(db)
         db.execute("INSERT INTO validity_migration VALUES(1,?,?)",
                    (SCHEMA_VERSION, high_water))
         return dict(version=SCHEMA_VERSION, legacy_high_water=high_water, created=True)

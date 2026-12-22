@@ -21,9 +21,12 @@ class RequestGateway:
     def _identity(self):
         return self.dispatch.auth.authenticate(credential.get())
 
+    def list_tools(self):
+        return self.dispatch.list_tools(credential.get())
+
     def bootstrap(self,max_bytes=12000,max_claims=64,*,claim_key=None,effective_as_of=None):
         return self.call("memory_bootstrap",locals())
-    def observe(self,event_id,claim_key,value):
+    def observe(self,event_id,claim_key,value,claims=None):
         return self.call("memory_observe",locals())
     def recall_knowledge(self,query,max_bytes=6000,limit=12,language=None,domain=None):
         return self.call("knowledge_recall",locals())
@@ -41,6 +44,14 @@ class RequestGateway:
         return self.call("task_enqueue",locals())
     def watchdog(self):
         return self.call("task_watchdog",locals())
+    def validation_batch(self,limit=2,cursor=0):
+        return self.call("validation_batch",locals())
+    def propose_resolution(self,batch_id,items):
+        return self.call("propose_resolution",locals())
+    def apply_resolution(self,proposal_id):
+        return self.call("apply_resolution",locals())
+    def memory_audit(self,cursor=0,limit=10):
+        return self.call("memory_audit",locals())
     def call(self,name,args):
         return self.dispatch.call(credential.get(),name,{k:v for k,v in args.items() if k!="self"})
 
