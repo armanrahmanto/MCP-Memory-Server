@@ -50,6 +50,12 @@ class RemoteHTTPTests(unittest.TestCase):
                             self.assertEqual([x["claim"] for x in json.loads(raw)["items"]],
                                              ["origin" if n==0 else "peer"])
                         await asyncio.gather(*(recall(i) for i in range(20)))
+                        narrow=await rpc(tokens[0],"tools/call",{"name":"memory_bootstrap",
+                            "arguments":{"claim_key":"missing","effective_as_of":"2026-01-01T00:00:00Z"}})
+                        self.assertFalse(narrow["result"].get("isError"),narrow)
+                        raw=narrow["result"].get("structuredContent",{}).get("result")
+                        if raw is None: raw=narrow["result"]["content"][0]["text"]
+                        self.assertEqual(json.loads(raw)["claims"],[])
                         denied=await rpc(tokens[0],"tools/call",{"name":"task_enqueue",
                             "arguments":{"task":"forbidden","payload":"fixture"}})
                         self.assertTrue("error" in denied or denied["result"].get("isError"))

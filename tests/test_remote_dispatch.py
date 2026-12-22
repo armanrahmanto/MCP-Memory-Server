@@ -49,3 +49,18 @@ class RemoteDispatchTests(unittest.TestCase):
             self.remote.list_tools(self.worker)
         with self.assertRaises(PermissionError):
             self.remote.call("invalid","memory_bootstrap",{})
+
+    def test_temporal_query_isolation(self):
+        from extensions.evidence import EvidenceLedger
+        from extensions.memory_validity import migrate
+        ledger=EvidenceLedger(self.path)
+        migrate(self.path)
+        ledger.append("origin","fact","policy","private narrative","operator",verified=True,
+                      claims=[dict(subject="server",predicate="merge_policy",object="reviewed",
+                                   polarity=True,effective_from="2026-01-01T00:00:00Z")])
+        args={"claim_key":"policy","effective_as_of":"2026-02-01T00:00:00Z"}
+        result=json.loads(self.remote.call(self.worker,"memory_bootstrap",args))
+        self.assertEqual(result["claims"][0]["temporal"][0]["object"],"reviewed")
+        self.assertEqual(json.loads(self.remote.call(self.other,"memory_bootstrap",args))["claims"],[])
+        with self.assertRaises(TypeError):
+            self.remote.call(self.other,"memory_bootstrap",dict(args,project="origin"))

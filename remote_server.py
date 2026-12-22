@@ -21,7 +21,7 @@ class RequestGateway:
     def _identity(self):
         return self.dispatch.auth.authenticate(credential.get())
 
-    def bootstrap(self,max_bytes=12000,max_claims=64):
+    def bootstrap(self,max_bytes=12000,max_claims=64,*,claim_key=None,effective_as_of=None):
         return self.call("memory_bootstrap",locals())
     def observe(self,event_id,claim_key,value):
         return self.call("memory_observe",locals())
