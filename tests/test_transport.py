@@ -27,7 +27,9 @@ class TransportTests(unittest.TestCase):
                         tools={t.name:t for t in (await client.list_tools()).tools}
                         self.assertEqual(len(tools),10)
                         for tool in tools.values():
-                            self.assertFalse({"project","agent","role","verified"} & set(tool.inputSchema.get("properties",{})))
+                            self.assertFalse({"agent","role","verified"} & set(tool.inputSchema.get("properties",{})))
+                        mismatch=await client.call_tool("memory_bootstrap",{"project":"other"})
+                        self.assertTrue(mismatch.isError)
                         result=await client.call_tool("knowledge_recall",{"query":"guard","language":"python"})
                         self.assertFalse(result.isError)
                         raw=result.structuredContent or result.content[0].text
