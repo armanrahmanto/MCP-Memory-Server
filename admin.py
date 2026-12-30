@@ -2,6 +2,7 @@
 import argparse
 import os
 import sys
+import time
 from contextlib import closing
 from pathlib import Path
 from extensions.auth import AgentAuth
@@ -22,6 +23,11 @@ def main():
     issue.add_argument("--ttl",type=int,default=86400)
     revoke=sub.add_parser("revoke")
     revoke.add_argument("credential_id")
+    for command in ("grant-project","revoke-project"):
+        scoped=sub.add_parser(command)
+        scoped.add_argument("credential_id")
+        scoped.add_argument("project")
+    sub.add_parser("list-projects")
     args=parser.parse_args()
     if os.geteuid()==0:
         parser.error("Run as the service user, not root")
@@ -43,6 +49,22 @@ def main():
             if not db.execute("SELECT 1 FROM coding_profile_pair WHERE project=?",(args.project,)).fetchone():
                 parser.error("Configure project first")
         print(AgentAuth(state/"auth.sqlite3").issue(args.agent,args.project,args.role,args.ttl))
+    elif args.command=="grant-project":
+        identifier(args.project)
+        catalog=CodingKnowledge(state/"memory.sqlite3")
+        with closing(catalog.connect()) as db:
+            if not db.execute("SELECT 1 FROM coding_profile_pair WHERE project=?",(args.project,)).fetchone():
+                parser.error("Configure project first")
+        print("Granted" if AgentAuth(state/"auth.sqlite3").grant_project(args.credential_id,args.project) else "Already granted")
+    elif args.command=="revoke-project":
+        print("Revoked" if AgentAuth(state/"auth.sqlite3").revoke_project(args.credential_id,args.project) else "Not granted")
+    elif args.command=="list-projects":
+        auth=AgentAuth(state/"auth.sqlite3")
+        with closing(auth.connect()) as db:
+            for cid,agent,home,role in db.execute("""SELECT credential_id,agent,project,role
+                    FROM agent_credentials WHERE revoked=0 AND expires>? ORDER BY project,agent""",(int(time.time()),)):
+                grants=[p[0] for p in db.execute("SELECT project FROM credential_project_grant WHERE credential_id=? ORDER BY project",(cid,))]
+                print(cid,agent,role,"explicit" if grants else "legacy",",".join(grants or [home]),sep=" | ")
     else:
         print("Revoked" if AgentAuth(state/"auth.sqlite3").revoke(args.credential_id) else "Not active")
 

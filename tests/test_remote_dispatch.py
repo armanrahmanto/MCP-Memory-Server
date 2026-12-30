@@ -33,7 +33,9 @@ class RemoteDispatchTests(unittest.TestCase):
             self.remote.call(self.worker,"task_enqueue",{"task":"one","payload":"fixture"})
         with self.assertRaises(PermissionError):
             self.remote.call(self.admin,"_supervisor",{})
-        for key in ("project","agent","role","verified"):
+        with self.assertRaises(PermissionError):
+            self.remote.call(self.worker,"knowledge_recall",{"query":"bounds","project":"peer"})
+        for key in ("agent","role","verified"):
             with self.assertRaises(TypeError):
                 self.remote.call(self.worker,"knowledge_recall",{"query":"bounds",key:"peer"})
 
@@ -62,13 +64,13 @@ class RemoteDispatchTests(unittest.TestCase):
         result=json.loads(self.remote.call(self.worker,"memory_bootstrap",args))
         self.assertEqual(result["claims"][0]["temporal"][0]["object"],"reviewed")
         self.assertEqual(json.loads(self.remote.call(self.other,"memory_bootstrap",args))["claims"],[])
-        with self.assertRaises(TypeError):
+        with self.assertRaises(PermissionError):
             self.remote.call(self.other,"memory_bootstrap",dict(args,project="origin"))
         history=dict(claim_key="policy",history_before=0,history_query="reviewed")
         found=json.loads(self.remote.call(self.worker,"memory_bootstrap",history))
         self.assertEqual(found["items"][0]["temporal"][0]["object"],"reviewed")
         self.assertEqual(json.loads(self.remote.call(self.other,"memory_bootstrap",history))["items"],[])
-        with self.assertRaises(TypeError):
+        with self.assertRaises(PermissionError):
             self.remote.call(self.other,"memory_bootstrap",dict(history,project="origin"))
         discovery=dict(claim_query="POL",claim_before=0)
         self.assertEqual([x["key"] for x in json.loads(self.remote.call(

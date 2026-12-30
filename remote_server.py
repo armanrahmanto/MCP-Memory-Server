@@ -25,34 +25,36 @@ class RequestGateway:
         return self.dispatch.list_tools(credential.get())
 
     def bootstrap(self,max_bytes=12000,max_claims=64,*,claim_key=None,effective_as_of=None,
-                  history_before=None,history_query=None,claim_query=None,claim_before=None):
+                  history_before=None,history_query=None,claim_query=None,claim_before=None,project=None):
         return self.call("memory_bootstrap",locals())
-    def observe(self,event_id,claim_key,value,claims=None):
+    def observe(self,event_id,claim_key,value,claims=None,project=None):
         return self.call("memory_observe",locals())
-    def recall_knowledge(self,query,max_bytes=6000,limit=12,language=None,domain=None):
+    def recall_knowledge(self,query,max_bytes=6000,limit=12,language=None,domain=None,project=None):
         return self.call("knowledge_recall",locals())
-    def claim(self,seconds=300):
+    def claim(self,seconds=300,project=None):
         return self.call("task_claim",locals())
-    def heartbeat(self,task,fence,seconds=300):
+    def heartbeat(self,task,fence,seconds=300,project=None):
         return self.call("task_heartbeat",locals())
-    def save_checkpoint(self,task,fence,event,state):
+    def save_checkpoint(self,task,fence,event,state,project=None):
         return self.call("checkpoint_save",locals())
-    def load_checkpoint(self,task,fence):
+    def load_checkpoint(self,task,fence,project=None):
         return self.call("checkpoint_load",locals())
-    def complete(self,task,fence,result):
+    def complete(self,task,fence,result,project=None):
         return self.call("task_complete",locals())
-    def enqueue(self,task,payload,priority=0):
+    def enqueue(self,task,payload,priority=0,project=None):
         return self.call("task_enqueue",locals())
-    def watchdog(self):
+    def watchdog(self,project=None):
         return self.call("task_watchdog",locals())
-    def validation_batch(self,limit=2,cursor=0):
+    def validation_batch(self,limit=2,cursor=0,project=None):
         return self.call("validation_batch",locals())
-    def propose_resolution(self,batch_id,items):
+    def propose_resolution(self,batch_id,items,project=None):
         return self.call("propose_resolution",locals())
-    def apply_resolution(self,proposal_id):
+    def apply_resolution(self,proposal_id,project=None):
         return self.call("apply_resolution",locals())
-    def memory_audit(self,cursor=0,limit=10):
+    def memory_audit(self,cursor=0,limit=10,project=None):
         return self.call("memory_audit",locals())
+    def scope_info(self):
+        return self.call("scope_info",locals())
     def call(self,name,args):
         return self.dispatch.call(credential.get(),name,{k:v for k,v in args.items() if k!="self"})
 

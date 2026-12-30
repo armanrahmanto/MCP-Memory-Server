@@ -25,6 +25,8 @@ class RemoteHTTPTests(unittest.TestCase):
                 EvidenceLedger(root/"memory.sqlite3")
                 migrate(root/"memory.sqlite3")
                 guardian=auth.issue("guardian","origin","guardian")
+                multi=auth.issue("multi-worker","origin")
+                auth.grant_project(multi.split(".")[0],"peer")
                 app=create_app(root/"memory.sqlite3",root/"auth.sqlite3")
                 # Enter the underlying SDK application's lifespan explicitly.
                 async with app.app.router.lifespan_context(app.app):
@@ -55,6 +57,25 @@ class RemoteHTTPTests(unittest.TestCase):
                             self.assertEqual([x["claim"] for x in json.loads(raw)["items"]],
                                              ["origin" if n==0 else "peer"])
                         await asyncio.gather(*(recall(i) for i in range(20)))
+                        listed=await rpc(multi,"tools/list")
+                        self.assertIn("scope_info",{x["name"] for x in listed["result"]["tools"]})
+                        info=await rpc(multi,"tools/call",{"name":"scope_info","arguments":{}})
+                        raw=info["result"].get("structuredContent") or json.loads(info["result"]["content"][0]["text"])
+                        self.assertEqual(raw["projects"],["origin","peer"])
+                        async def multi_recall(i):
+                            project=("origin","peer")[i%2]
+                            res=await rpc(multi,"tools/call",{"name":"knowledge_recall",
+                                "arguments":{"query":"bounds","project":project}},request_id=i+50)
+                            self.assertFalse(res["result"].get("isError"),res)
+                            raw=res["result"].get("structuredContent",{}).get("result") or res["result"]["content"][0]["text"]
+                            self.assertEqual([x["claim"] for x in json.loads(raw)["items"]],[project])
+                        await asyncio.gather(*(multi_recall(i) for i in range(20)))
+                        for args in ({},{"project":"ungranted"}):
+                            denied=await rpc(multi,"tools/call",{"name":"memory_bootstrap","arguments":args})
+                            self.assertTrue("error" in denied or denied["result"].get("isError"))
+                        auth.revoke_project(multi.split(".")[0],"peer")
+                        denied=await rpc(multi,"tools/call",{"name":"memory_bootstrap","arguments":{"project":"peer"}})
+                        self.assertTrue("error" in denied or denied["result"].get("isError"))
                         narrow=await rpc(tokens[0],"tools/call",{"name":"memory_bootstrap",
                             "arguments":{"claim_key":"missing","effective_as_of":"2026-01-01T00:00:00Z"}})
                         self.assertFalse(narrow["result"].get("isError"),narrow)

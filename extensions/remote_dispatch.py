@@ -39,15 +39,22 @@ class RemoteDispatch:
             return gateway
 
     def list_tools(self,token):
-        principal=self.auth.authenticate(token)
+        principal,info=self.auth.scope_info(token)
         if principal.role=="guardian":
             return sorted(GUARDIAN_TOOLS)
-        return sorted(TOOLS.keys() | (SUPERVISOR_TOOLS.keys() if principal.role=="supervisor" else set()))
+        return sorted(TOOLS.keys() | (SUPERVISOR_TOOLS.keys() if principal.role=="supervisor" else set())
+                      | ({"scope_info"} if info["project_required"] else set()))
 
     def call(self,token,tool,arguments):
-        principal=self.auth.authenticate(token)
         if not isinstance(tool,str) or not isinstance(arguments,dict):
             raise ValueError("Invalid request")
+        if tool=="scope_info":
+            _,info=self.auth.scope_info(token)
+            if arguments or not info["project_required"]:
+                raise PermissionError("Tool not authorized")
+            return info
+        arguments=dict(arguments)
+        principal=self.auth.authorize(token,arguments.pop("project",None))
         method=(GUARDIAN_TOOLS if principal.role=="guardian" else TOOLS).get(tool)
         if method is None and principal.role=="supervisor":
             method=SUPERVISOR_TOOLS.get(tool)
